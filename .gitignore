@@ -1,0 +1,23 @@
+# --- secrets and credentials: never commit ---
+.env
+secrets/
+*.pem
+*.key
+*.properties
+
+# --- personal data: trades, positions, journal, logs ---
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+data/
+backups/
+*.log
+*.err.txt
+
+# --- environment / tooling ---
+.venv/
+__pycache__/
+*.pyc
+.claude/
+*.lock

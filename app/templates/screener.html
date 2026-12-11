@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Screener{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Screener</h2>
+  <form method="post" action="/screener/scan">
+    <button type="submit">Scan now</button>
+  </form>
+</div>
+<p class="muted">Scans Moomoo's conditional stock screener every {{ interval_minutes }} minutes (configurable via SCREENER_INTERVAL_MINUTES) across technical, fundamental, and momentum rules, scoped to large-cap and above (configurable via SCREENER_LARGE_CAP_MIN_USD). Duplicate hits on the same day are suppressed.</p>
+
+<div class="filter-row">
+  <a href="/screener" class="{{ 'active' if not selected_rule else '' }}">All rules</a>
+  {% for r in all_rules %}
+  <a href="/screener?rule={{ r.name }}" class="{{ 'active' if selected_rule == r.name else '' }}">{{ r.name }} ({{ r.category }})</a>
+  {% endfor %}
+</div>
+
+{% if by_rule %}
+  {% for rule_name, hits in by_rule.items() %}
+  <div class="section">
+    <h3>{{ rule_name }} <span class="muted">({{ rule_categories[rule_name]|capitalize }})</span></h3>
+    <table>
+      <thead><tr><th>Scanned</th><th>Symbol</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for h in hits %}
+        <tr>
+          <td class="muted">{{ h.scanned_at }}</td>
+          <td>{% if h.symbol in crypto_tickers %}<a href="/spx-calendar?ticker={{ h.symbol }}">{{ h.symbol }}</a>{% else %}<a href="/stock/{{ h.symbol }}">{{ h.symbol|ticker }}</a>{% endif %}</td>
+          <td>{{ h.details }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+{% elif selected_rule %}
+<p class="empty">No hits yet for "{{ selected_rule }}". Click "Scan now" to run the screener, or wait for the next scheduled scan.</p>
+{% else %}
+<p class="empty">No hits yet. Click "Scan now" to run the screener, or wait for the next scheduled scan.</p>
+{% endif %}
+
+{% endblock %}

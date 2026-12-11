@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Review{% endblock %}
+{% block content %}
+
+<h2>Review</h2>
+
+<div class="card-row">
+  <div class="stat-card">
+    <div class="stat-label">Closed Trades</div>
+    <div class="stat-value">{{ overview.total_closed }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Win Rate</div>
+    <div class="stat-value">{{ overview.win_rate|pct if overview.win_rate is not none else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Avg R</div>
+    <div class="stat-value">{{ overview.avg_r|money if overview.avg_r is not none else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Expectancy (R)</div>
+    <div class="stat-value">{{ overview.expectancy_r|money if overview.expectancy_r is not none else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Max Drawdown</div>
+    <div class="stat-value neg">{{ overview.max_drawdown|money if overview.max_drawdown is not none else "—" }}</div>
+  </div>
+</div>
+
+{% if overview.equity_curve %}
+<div class="section">
+  <h3>Equity Curve (realized P/L)</h3>
+  <canvas id="equityChart" height="90"></canvas>
+</div>
+{% endif %}
+
+<div class="two-col">
+  <div class="section">
+    <h3>By Setup Tag</h3>
+    {% if setup_breakdown %}
+    <table>
+      <thead><tr><th>Setup</th><th>Count</th><th>Win Rate</th><th>Avg R</th><th>Total P/L</th></tr></thead>
+      <tbody>
+        {% for row in setup_breakdown %}
+        <tr>
+          <td>{{ row.tag }}</td>
+          <td>{{ row.count }}</td>
+          <td>{{ row.win_rate|pct if row.win_rate is not none else "—" }}</td>
+          <td class="{{ 'pos' if row.avg_r and row.avg_r > 0 else 'neg' if row.avg_r and row.avg_r < 0 else '' }}">
+            {{ row.avg_r|money if row.avg_r is not none else "—" }}
+          </td>
+          <td>{{ row.total_pnl|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">Sorted worst avg-R first — these are the setups worth reviewing hardest.</p>
+    {% else %}
+    <p class="empty">Tag your closed trades with a setup to see this breakdown.</p>
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <h3>By Mistake Tag</h3>
+    {% if mistake_breakdown %}
+    <table>
+      <thead><tr><th>Mistake</th><th>Count</th><th>Win Rate</th><th>Avg R</th><th>Total P/L</th></tr></thead>
+      <tbody>
+        {% for row in mistake_breakdown %}
+        <tr>
+          <td>{{ row.tag }}</td>
+          <td>{{ row.count }}</td>
+          <td>{{ row.win_rate|pct if row.win_rate is not none else "—" }}</td>
+          <td class="{{ 'pos' if row.avg_r and row.avg_r > 0 else 'neg' if row.avg_r and row.avg_r < 0 else '' }}">
+            {{ row.avg_r|money if row.avg_r is not none else "—" }}
+          </td>
+          <td>{{ row.total_pnl|money }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">Tag mistakes when you close a losing trade to spot patterns here.</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="section">
+  <h3>Recent Mistake Frequency (last 10 closed trades)</h3>
+  {% if recent_mistakes %}
+  <ul>
+    {% for m in recent_mistakes %}
+    <li><strong>{{ m.tag }}</strong> — appeared in {{ m.count }} of your last {{ m.of_last_losses }} losing trades</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No repeated mistake tags in your recent losing trades.</p>
+  {% endif %}
+</div>
+
+<script src="/static/chart.umd.js"></script>
+<script>
+  const equityData = {{ equity_curve_json|safe }};
+  if (equityData.length) {
+    const ctx = document.getElementById('equityChart').getContext('2d');
+    new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: equityData.map(p => p.date),
+        datasets: [{
+          label: 'Cumulative realized P/L',
+          data: equityData.map(p => p.equity),
+          borderColor: '#3b82f6',
+          backgroundColor: 'rgba(59,130,246,0.1)',
+          tension: 0.15,
+          fill: true,
+        }],
+      },
+      options: { responsive: true, plugins: { legend: { display: false } } },
+    });
+  }
+</script>
+
+{% endblock %}

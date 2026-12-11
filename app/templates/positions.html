@@ -1,0 +1,143 @@
+{% extends "base.html" %}
+{% block title %}Positions{% endblock %}
+{% block content %}
+
+<h2>Options Positions</h2>
+<p class="muted">Every open option leg, plotted by expiry and strike, per underlying. Filled markers are long, hollow are short; green is calls, red is puts. Point size scales with contract quantity. The dashed line marks the current spot.</p>
+
+{% if tickers %}
+  {% for t in tickers %}
+  <div class="section">
+    <div class="section-header">
+      <h3>{{ t.underlying }}{% if t.spot %} <span class="muted">spot {{ t.spot|money }}</span>{% endif %}</h3>
+      <span style="display:flex; gap:0.5rem;">
+        <a href="/spx-calendar?ticker={{ t.underlying }}"><button type="button">Options / GEX</button></a>
+        <a href="/stock/US.{{ t.underlying }}"><button type="button">Analyze</button></a>
+      </span>
+    </div>
+
+    {% if t.other %}
+    <p class="muted">
+      Also holding:
+      {% for o in t.other %}{{ o.quantity }} {{ o.side }} {{ o.asset_class }}{% if not loop.last %}, {% endif %}{% endfor %}
+    </p>
+    {% endif %}
+
+    <canvas id="posChart{{ loop.index }}" height="110"></canvas>
+
+    <table style="margin-top:0.8rem;">
+      <thead><tr><th>Expiry</th><th>Strike</th><th>Type</th><th>Side</th><th>Qty</th><th>Entry</th><th>Group</th></tr></thead>
+      <tbody>
+        {% for o in t.options %}
+        <tr>
+          <td>{{ o.expiry }}</td>
+          <td>{{ o.strike|money }}</td>
+          <td class="{{ 'pos' if o.type == 'call' else 'neg' }}">{{ o.type }}</td>
+          <td>{{ o.side }}</td>
+          <td>{{ o.quantity }}</td>
+          <td class="muted">{{ o.entry_price|money }} on {{ o.entry_date }}</td>
+          <td><a href="/trades/{{ o.trade_id }}">{{ o.strategy_group or "—" }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+{% else %}
+<p class="empty">No open option positions right now.</p>
+{% endif %}
+
+<script src="/static/chart.umd.js"></script>
+<script>
+  function positionMap(canvasId, legs, spot) {
+    const byKey = { long_call: [], short_call: [], long_put: [], short_put: [] };
+    for (const leg of legs) {
+      byKey[`${leg.side}_${leg.type}`].push({ x: leg.expiry, y: leg.strike, qty: leg.quantity, raw: leg });
+    }
+    const expiries = [...new Set(legs.map(l => l.expiry))].sort();
+
+    function radius(qty) {
+      return Math.min(6 + Math.sqrt(qty) * 2, 16);
+    }
+
+    const datasets = [
+      { key: 'long_call', label: 'Long Call', backgroundColor: '#2ee08a', borderColor: '#2ee08a', borderWidth: 1 },
+      { key: 'short_call', label: 'Short Call', backgroundColor: 'rgba(0,0,0,0)', borderColor: '#2ee08a', borderWidth: 2 },
+      { key: 'long_put', label: 'Long Put', backgroundColor: '#ff4d5e', borderColor: '#ff4d5e', borderWidth: 1 },
+      { key: 'short_put', label: 'Short Put', backgroundColor: 'rgba(0,0,0,0)', borderColor: '#ff4d5e', borderWidth: 2 },
+    ]
+      .map(ds => ({ ...ds, data: byKey[ds.key] }))
+      .filter(ds => ds.data.length > 0)
+      .map(ds => ({
+        ...ds,
+        pointRadius: ds.data.map(d => radius(d.qty)),
+        pointHoverRadius: ds.data.map(d => radius(d.qty) + 2),
+      }));
+
+    const spotLinePlugin = {
+      id: `spotLine-${canvasId}`,
+      afterDraw(chart) {
+        if (spot == null) return;
+        const yScale = chart.scales.y, xScale = chart.scales.x;
+        if (!yScale || !xScale) return;
+        const y = yScale.getPixelForValue(spot);
+        if (y < yScale.top || y > yScale.bottom) return;
+        const ctx = chart.ctx;
+        ctx.save();
+        ctx.strokeStyle = '#7d8493';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(xScale.left, y);
+        ctx.lineTo(xScale.right, y);
+        ctx.stroke();
+        ctx.fillStyle = '#7d8493';
+        ctx.font = '11px monospace';
+        ctx.fillText(`spot ${spot.toLocaleString(undefined, { maximumFractionDigits: 2 })}`, xScale.left + 4, y - 4);
+        ctx.restore();
+      },
+    };
+
+    // The y-axis must include spot, not just the strikes -- Chart.js
+    // otherwise auto-scales to the data range alone, and a position whose
+    // strikes sit well away from spot (a covered call, a far OTM spread)
+    // would silently lose the reference line off the top/bottom of the chart.
+    const strikeValues = legs.map(l => l.strike);
+    const yValues = spot != null ? [...strikeValues, spot] : strikeValues;
+    const yMin = Math.min(...yValues), yMax = Math.max(...yValues);
+    const yPad = (yMax - yMin) * 0.15 || yMax * 0.05 || 1;
+
+    new Chart(document.getElementById(canvasId).getContext('2d'), {
+      type: 'scatter',
+      data: { datasets },
+      options: {
+        responsive: true,
+        scales: {
+          x: { type: 'category', labels: expiries, title: { display: true, text: 'Expiry' } },
+          y: {
+            title: { display: true, text: 'Strike' },
+            suggestedMin: yMin - yPad,
+            suggestedMax: yMax + yPad,
+          },
+        },
+        plugins: {
+          legend: { position: 'bottom' },
+          tooltip: {
+            callbacks: {
+              label(ctx) {
+                const leg = ctx.raw.raw;
+                return `${leg.side} ${leg.type} ${leg.strike} x${leg.quantity} (exp ${leg.expiry})`;
+              },
+            },
+          },
+        },
+      },
+      plugins: [spotLinePlugin],
+    });
+  }
+
+  {% for t in tickers %}
+  positionMap('posChart{{ loop.index }}', {{ t.options|tojson }}, {{ t.spot|tojson }});
+  {% endfor %}
+</script>
+
+{% endblock %}

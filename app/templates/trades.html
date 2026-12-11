@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Trades{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Trading Log</h2>
+  <div>
+    <a href="/sync/moomoo"><button type="button">Sync from Moomoo</button></a>
+    <a href="/sync/moomoo/history"><button type="button">Import History</button></a>
+    <a href="/trades/new"><button type="button">+ New Trade</button></a>
+  </div>
+</div>
+
+<div class="card-row">
+  <div class="stat-card" title="Unrealized change since today's first price check, plus any trades closed today. Not an official prior-close comparison.">
+    <div class="stat-label">Daily P/L</div>
+    <div class="stat-value {{ 'pos' if daily.total and daily.total > 0 else 'neg' if daily.total and daily.total < 0 else '' }}">
+      {{ daily.total|money if daily.total is not none else "—" }}
+    </div>
+  </div>
+</div>
+
+<div class="filter-row">
+  <a href="/trades?status=all" class="{{ 'active' if status == 'all' }}">All</a>
+  <a href="/trades?status=open" class="{{ 'active' if status == 'open' }}">Open</a>
+  <a href="/trades?status=closed" class="{{ 'active' if status == 'closed' }}">Closed</a>
+</div>
+
+{% if trades %}
+<table>
+  <thead>
+    <tr>
+      {% for col, label in [("symbol","Symbol"),("asset_class","Class"),("side","Side"),("quantity","Qty"),("entry_date","Entry"),("exit_date","Exit"),("status","Status"),("r_multiple","R"),("setup_tag","Setup"),("mistake_tag","Mistake")] %}
+      <th><a href="{{ sort_link(col) }}">{{ label }}{{ sort_indicator(col) }}</a></th>
+      {% endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {% for t in trades %}
+    <tr>
+      <td><a href="/trades/{{ t.id }}">{{ t.symbol|ticker }}</a> <a href="/stock/{{ t.symbol }}" class="muted">[fin]</a></td>
+      <td>{{ t.asset_class }}</td>
+      <td>{{ t.side }}</td>
+      <td>{{ t.quantity }}</td>
+      <td>{{ t.entry_price|money }} <span class="muted">{{ t.entry_date }}</span></td>
+      <td>{% if t.exit_price %}{{ t.exit_price|money }} <span class="muted">{{ t.exit_date }}</span>{% else %}—{% endif %}</td>
+      <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
+      <td class="{{ 'pos' if t.r_multiple and t.r_multiple > 0 else 'neg' if t.r_multiple and t.r_multiple < 0 else '' }}">
+        {{ t.r_multiple|money if t.r_multiple is not none else "—" }}
+      </td>
+      <td>{{ t.setup_tag or "—" }}</td>
+      <td>{{ t.mistake_tag or "—" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No trades logged yet. <a href="/trades/new">Log your first trade</a>.</p>
+{% endif %}
+
+{% endblock %}

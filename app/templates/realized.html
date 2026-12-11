@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Realized P/L{% endblock %}
+{% block content %}
+
+<h2>Realized P/L</h2>
+
+<div class="card-row">
+  <div class="stat-card">
+    <div class="stat-label">Closed Trades</div>
+    <div class="stat-value">{{ overview.total_closed }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Win Rate</div>
+    <div class="stat-value">{{ overview.win_rate|pct if overview.win_rate is not none else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Total Realized P/L</div>
+    <div class="stat-value {{ 'pos' if overview.total_pnl and overview.total_pnl > 0 else 'neg' if overview.total_pnl and overview.total_pnl < 0 else '' }}">
+      {{ overview.total_pnl|money if overview.total_pnl is not none else "—" }}
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  {% if rows %}
+  <table>
+    <thead>
+      <tr>
+        {% for col, label in [("symbol","Symbol"),("strategy_group","Group"),("asset_class","Class"),("side","Side"),("quantity","Qty"),("entry_price","Entry"),("exit_price","Exit"),("entry_date","Entry Date"),("exit_date","Exit Date"),("fees","Fees"),("realized_pnl","Realized P/L"),("r_multiple","R")] %}
+        <th><a href="{{ sort_link(col) }}">{{ label }}{{ sort_indicator(col) }}</a></th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/trades/{{ r.trade.id }}">{{ r.trade.symbol|ticker }}</a> <a href="/stock/{{ r.trade.symbol }}" class="muted">[fin]</a></td>
+        <td>{{ r.trade.strategy_group or "—" }}</td>
+        <td>{{ r.trade.asset_class }}</td>
+        <td>{{ r.trade.side }}</td>
+        <td>{{ r.trade.quantity }}</td>
+        <td>{{ r.trade.entry_price|money }}</td>
+        <td>{{ r.trade.exit_price|money }}</td>
+        <td>{{ r.trade.entry_date }}</td>
+        <td>{{ r.trade.exit_date }}</td>
+        <td>{{ r.trade.fees|money }}</td>
+        <td class="{{ 'pos' if r.realized_pnl > 0 else 'neg' if r.realized_pnl < 0 else '' }}">
+          {{ r.realized_pnl|money }}
+        </td>
+        <td class="{{ 'pos' if r.trade.r_multiple and r.trade.r_multiple > 0 else 'neg' if r.trade.r_multiple and r.trade.r_multiple < 0 else '' }}">
+          {{ r.trade.r_multiple|money if r.trade.r_multiple is not none else "—" }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">No closed trades yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

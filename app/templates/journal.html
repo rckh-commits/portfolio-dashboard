@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Journal{% endblock %}
+{% block content %}
+
+<h2>Journal</h2>
+
+<div class="section">
+  <div class="section-header">
+    <h3>Reflection &amp; Suggestions</h3>
+    <form method="post" action="/journal/analyze" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Reflecting... (usually under a minute)';">
+      <button type="submit">Reflect on journal</button>
+    </form>
+  </div>
+  <p class="muted">Reads your recent entries (and any trade they're tied to) and suggests recurring patterns, screener rule ideas, and process adjustments based on them.</p>
+  {% if insight %}
+  <div class="muted">Generated {{ insight.generated_at }} from {{ insight.entry_count }} entries</div>
+  <div class="ai-analysis">{{ insight.content }}</div>
+  {% else %}
+  <p class="empty">No reflection yet. Add a few entries, then click "Reflect on journal".</p>
+  {% endif %}
+</div>
+
+<form method="post" action="/journal/new" class="stacked-form">
+  <label>Prompt
+    <select name="prompt_key">
+      <option value="">(freeform)</option>
+      {% for p in prompts %}
+      <option value="{{ p.key }}">{{ p.text }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>Entry <textarea name="response_text" rows="4" required></textarea></label>
+  <button type="submit">Add Entry</button>
+</form>
+
+<div class="filter-row">
+  Sort by:
+  <a href="{{ sort_link('date') }}" class="{{ 'active' if sort == 'date' }}">Date{{ sort_indicator('date') }}</a>
+  <a href="{{ sort_link('pnl') }}" class="{{ 'active' if sort == 'pnl' }}">P&amp;L{{ sort_indicator('pnl') }}</a>
+  <a href="{{ sort_link('symbol') }}" class="{{ 'active' if sort == 'symbol' }}">Symbol{{ sort_indicator('symbol') }}</a>
+</div>
+
+<div class="section">
+  {% if entries %}
+  <ul class="journal-list">
+    {% for e in entries %}
+    <li>
+      <div class="muted">
+        {{ e.display_date }}
+        {% if e.prompt_key == 'trade_reflection' %}· AI reflection{% elif e.prompt_key %}· {{ e.prompt_key }}{% endif %}
+        {% if e.trade_symbol %}· <a href="/trades/{{ e.trade_id }}">{{ e.trade_symbol|ticker }} ({{ e.trade_side }})</a>{% endif %}
+        {% if e.pnl is not none %}· <span class="{{ 'pos' if e.pnl > 0 else 'neg' if e.pnl < 0 else '' }}">{{ e.pnl|money }}</span>{% endif %}
+      </div>
+      <div class="{{ 'ai-analysis' if e.prompt_key == 'trade_reflection' else '' }}">{{ e.response_text }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No journal entries yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Backup{% endblock %}
+{% block content %}
+
+<h2>Backup</h2>
+
+<div class="section">
+  <h3>Export</h3>
+  <p class="muted">Dumps trades and journal entries to timestamped CSV files in the <code>backups/</code> folder.</p>
+  <form method="post" action="/backup/export">
+    <button type="submit">Export CSV now</button>
+  </form>
+</div>
+
+<div class="section">
+  <h3>Import</h3>
+  <p class="muted">Restore from a previously exported CSV. Existing rows with matching IDs are updated; new IDs are inserted.</p>
+  <form method="post" action="/backup/import" enctype="multipart/form-data" class="stacked-form">
+    <label>Trades CSV <input type="file" name="trades_file" accept=".csv"></label>
+    <label>Journal entries CSV <input type="file" name="journal_file" accept=".csv"></label>
+    <button type="submit">Import</button>
+  </form>
+</div>
+
+<div class="section">
+  <h3>Existing Backups</h3>
+  {% if files %}
+  <ul>
+    {% for f in files %}
+    <li>{{ f.name }}</li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No backups yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

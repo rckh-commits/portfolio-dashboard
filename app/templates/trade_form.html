@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}New Trade{% endblock %}
+{% block content %}
+
+<h2>Log a Trade</h2>
+
+<form method="post" action="/trades/new" class="stacked-form">
+  <label>Asset class
+    <select name="asset_class" required>
+      <option value="stock" {{ "selected" if prefill.asset_class == "stock" }}>Stock</option>
+      <option value="etf" {{ "selected" if prefill.asset_class == "etf" }}>ETF</option>
+      <option value="crypto" {{ "selected" if prefill.asset_class == "crypto" }}>Crypto</option>
+      <option value="forex" {{ "selected" if prefill.asset_class == "forex" }}>Forex</option>
+      <option value="option" {{ "selected" if prefill.asset_class == "option" }}>Option</option>
+      <option value="future" {{ "selected" if prefill.asset_class == "future" }}>Future</option>
+    </select>
+  </label>
+
+  <label>Symbol
+    <input type="text" name="symbol" placeholder="US.AAPL, BTC, EUR/USD..." value="{{ prefill.symbol or '' }}" required>
+  </label>
+
+  <label>Side
+    <select name="side" required>
+      <option value="long" {{ "selected" if prefill.side == "long" }}>Long</option>
+      <option value="short" {{ "selected" if prefill.side == "short" }}>Short</option>
+    </select>
+  </label>
+
+  <label>Quantity
+    <input type="number" step="any" name="quantity" value="{{ prefill.quantity or '' }}" required>
+  </label>
+
+  <label>Entry date
+    <input type="date" name="entry_date" value="{{ prefill.entry_date or '' }}" required>
+  </label>
+
+  <label>Entry price
+    <input type="number" step="any" name="entry_price" value="{{ prefill.entry_price or '' }}" required>
+  </label>
+
+  <label>Stop price
+    <input type="number" step="any" name="stop_price">
+  </label>
+
+  <label>Target price
+    <input type="number" step="any" name="target_price">
+  </label>
+
+  <label>Fees
+    <input type="number" step="any" name="fees" value="0">
+  </label>
+
+  <label>Setup tag
+    <input type="text" name="setup_tag" placeholder="breakout, pullback, ...">
+  </label>
+
+  <label>Strategy group
+    <input type="text" name="strategy_group" placeholder="e.g. AAPL Covered Call Sep26 -- links related legs together" value="{{ prefill.strategy_group or '' }}">
+  </label>
+
+  <label>Notes
+    <textarea name="notes" rows="3">{{ prefill.notes or '' }}</textarea>
+  </label>
+
+  <button type="submit">Save Trade</button>
+</form>
+
+{% endblock %}

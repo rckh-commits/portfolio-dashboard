@@ -1,0 +1,1987 @@
+{% extends "base.html" %}
+{% block title %}{{ ticker }} Calendar{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>{{ ticker }} Calendar Dashboard</h2>
+  <span style="display:flex; gap:0.75rem; align-items:center;">
+    {% if is_crypto %}
+    <span class="badge open">live via deribit</span>
+    {% elif result and result.live_count %}
+    <span class="badge open">live via moomoo · {{ result.live_count }} contracts</span>
+    {% elif result and result.live_available %}
+    <span class="muted">CBOE delayed quotes (~15 min) · Moomoo live unavailable right now (OpenD not running?)</span>
+    {% elif result %}
+    <span class="muted">CBOE delayed quotes (~15 min) · {{ ticker }} isn't carried by Moomoo's option API</span>
+    {% else %}
+    <span class="muted">CBOE delayed quotes (~15 min)</span>
+    {% endif %}
+    <a href="/spx-calendar?ticker={{ ticker }}{% if strike %}&strike={{ strike }}{% endif %}&force_refresh=true"><button type="button">Refresh Prices</button></a>
+  </span>
+</div>
+
+<div class="ticker-bar">
+  <div class="filter-row" style="margin-bottom:0;">
+    {% for t in tickers %}
+    <a href="/spx-calendar?ticker={{ t }}" class="{{ 'active' if t == ticker }}">{{ t }}</a>
+    {% endfor %}
+    <span class="muted" style="margin:0 0.25rem;">|</span>
+    {% for t in crypto_tickers %}
+    <a href="/spx-calendar?ticker={{ t }}" class="{{ 'active' if t == ticker }}">{{ t }}</a>
+    {% endfor %}
+  </div>
+  <form method="get" action="/spx-calendar" class="inline-form" style="margin-top:0;">
+    <input type="text" name="ticker" placeholder="Any ticker (e.g. AAPL)" style="text-transform:uppercase;" maxlength="10">
+    <button type="submit">Load</button>
+  </form>
+</div>
+
+{% if error %}
+<p class="empty">{{ error }}</p>
+{% elif result %}
+
+{% if is_crypto %}
+<p class="muted">{{ ticker }} is a crypto ticker (Deribit) -- dealer gamma-exposure modeling (net GEX, flip level, regime) isn't shown here; that model's assumptions don't carry over from equity/index market structure. Vol stats, key levels, and the market-maker range below are all sourced natively from Deribit.</p>
+{% elif not gex_reliable %}
+<p class="muted">Note: the GEX dealer-positioning assumption is best validated for index/ETF products and mega-caps. For {{ ticker }}, treat the regime read as a lower-confidence signal.</p>
+{% endif %}
+
+<div class="card-row">
+  <div class="stat-card">
+    <div class="stat-label">Spot</div>
+    <div class="stat-value">{{ result.spot|money }}</div>
+  </div>
+  {% if not is_crypto %}
+  <div class="stat-card">
+    <div class="stat-label">Net GEX (per 1% move)</div>
+    <div class="stat-value {{ 'pos' if result.net_gex > 0 else 'neg' }}">{{ result.net_gex|gexunit }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Flip Level</div>
+    <div class="stat-value">{{ result.flip_level|money if result.flip_level is not none else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Verdict</div>
+    <div class="stat-value"><span class="verdict-pill {{ result.verdict }}">{{ result.verdict }}</span></div>
+  </div>
+  {% endif %}
+</div>
+
+{% if vol_stats %}
+<div class="card-row">
+  <div class="stat-card" title="{% if is_crypto %}Deribit's DVOL index -- the crypto analogue of VIX.{% else %}Moomoo's own implied vol reading for the underlying{% if vol_stats.is_proxy %}, via {{ vol_stats.source_ticker }} ({{ ticker }} has no direct options data on this feed){% endif %}.{% endif %}">
+    <div class="stat-label">Implied Vol{% if vol_stats.is_proxy %} (via {{ vol_stats.source_ticker }}){% endif %}</div>
+    <div class="stat-value">{{ vol_stats.iv|money(1) ~ '%' if vol_stats.iv is not none else "—" }}</div>
+  </div>
+  <div class="stat-card" title="Where today's IV sits between its own 52-week low and high (0-100).">
+    <div class="stat-label">IV Rank</div>
+    <div class="stat-value">{{ vol_stats.iv_rank|money(0) if vol_stats.iv_rank is not none else "—" }}</div>
+  </div>
+  <div class="stat-card" title="Percent of the last year's daily IV readings that were below today's.">
+    <div class="stat-label">IV Percentile</div>
+    <div class="stat-value">{{ vol_stats.iv_percentile|money(0) if vol_stats.iv_percentile is not none else "—" }}</div>
+  </div>
+  <div class="stat-card" title="{% if is_crypto %}Deribit's historical-volatility index (annualized realized vol).{% else %}Annualized realized volatility over the last 30 trading days.{% endif %}">
+    <div class="stat-label">Historical Vol{% if not is_crypto %} (30d){% endif %}</div>
+    <div class="stat-value">{{ vol_stats.hv_windows[0].value|money(1) ~ '%' if vol_stats.hv_windows[0].value is not none else "—" }}</div>
+  </div>
+</div>
+
+{% if not is_crypto %}
+<div class="section">
+  <h3>Historical Vol by Window</h3>
+  <table>
+    <thead><tr>{% for hv in vol_stats.hv_windows %}<th>{{ hv.days }}d</th>{% endfor %}</tr></thead>
+    <tbody>
+      <tr>{% for hv in vol_stats.hv_windows %}<td>{{ hv.value|money(1) ~ '%' if hv.value is not none else "—" }}</td>{% endfor %}</tr>
+      <tr>{% for hv in vol_stats.hv_windows %}<td class="muted">{{ hv.percentile|money(0) ~ ' pctile' if hv.percentile is not none else "—" }}</td>{% endfor %}</tr>
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if result.term_structure %}
+<div class="section">
+  <h3>IV Term Structure</h3>
+  <p class="muted">Implied vol (avg of call/put) at strike {{ result.strike|money }}, across every expiry listing it -- richer near-term than further out (backwardation) usually means an event (earnings, etc.) is being priced into the front month; the normal state is the reverse (contango). "Curve pctile" ranks each expiry's IV against the OTHER expiries on today's curve (100 = richest leg right now, 0 = cheapest) -- a different thing from the Current IV Percentile stat above, which is historical (today vs. this ticker's own past), not curve-relative. The dashed line is realized (historical) vol at Moomoo's own 30/60/90/120/365-day windows, plotted at those tenors for reference -- IV consistently above it is the vol seller's edge (or an event being priced in); IV below it means the options are pricing calmer than the stock has actually been.</p>
+  <canvas id="ivTermChart" height="220"></canvas>
+  <table>
+    <thead><tr><th>Expiry</th><th>DTE</th><th>IV</th><th>Curve Pctile</th></tr></thead>
+    <tbody>
+      {% for pt in result.term_structure %}
+      <tr>
+        <td class="muted">{{ pt.expiry }}</td>
+        <td>{{ pt.dte }}d</td>
+        <td>{{ (pt.iv * 100)|money(1) ~ '%' if pt.iv is not none else "—" }}</td>
+        <td class="muted">{{ pt.curve_percentile|money(0) ~ ' pctile' if pt.curve_percentile is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% else %}
+<p class="muted">Volatility stats (IV, IV rank/percentile, historical vol) aren't available for {{ ticker }} right now -- check that Moomoo OpenD is running.</p>
+{% endif %}
+
+{% if key_levels %}
+<div class="section">
+  <h3>Key Price Levels</h3>
+  <p class="muted">Swing highs/lows from the last ~6 months, 50/200-day moving averages, and nearby round numbers{% if not is_crypto %} -- strikes within 1% of one of these get a small boost in Find Best Setup below{% endif %}.</p>
+  <table>
+    <thead><tr><th>Price</th><th>Type</th><th>Touches</th></tr></thead>
+    <tbody>
+      {% for lv in key_levels|sort(attribute="price", reverse=true) %}
+      <tr>
+        <td>{{ lv.price|money }}</td>
+        <td>{{ lv.type }}</td>
+        <td class="muted">{{ lv.touches }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if is_crypto and positioning %}
+<div class="section">
+  <h3>Perp Positioning</h3>
+  <p class="muted">Perpetual futures funding rate, open interest, liquidations, and Coinbase premium from CryptoQuant ({{ positioning.exchange }}) -- the leveraged-positioning/sentiment read the options chain above doesn't carry. Sustained funding beyond the extreme threshold in either direction is a contrarian crowded-positioning signal, not a directional one on its own.</p>
+  <div class="card-row">
+    <div class="stat-card" title="Average daily funding rate over the last {{ positioning.funding_lookback_days }} days (latest day {{ positioning.latest_funding|money(4) }}%). CryptoQuant reports this as a daily figure; the commonly-cited 'extreme' threshold (~0.05-0.10%) is normally quoted per 8h period, so this is an approximation.">
+      <div class="stat-label">Funding Rate (avg {{ positioning.funding_lookback_days }}d)</div>
+      <div class="stat-value {{ 'neg' if positioning.positioning_read == 'crowded_long' else 'pos' if positioning.positioning_read == 'crowded_short' else '' }}">
+        {{ positioning.avg_funding|money(4) ~ '%' if positioning.avg_funding is not none else "—" }}
+      </div>
+      {% if positioning.positioning_read and positioning.positioning_read != 'neutral' %}
+      <div class="muted">{{ positioning.positioning_read|replace('_', ' ') }}</div>
+      {% endif %}
+    </div>
+    <div class="stat-card" title="Change in open interest over the last 14 days.">
+      <div class="stat-label">Open Interest (14d)</div>
+      <div class="stat-value {{ 'pos' if positioning.open_interest_change_pct and positioning.open_interest_change_pct > 0 else 'neg' if positioning.open_interest_change_pct and positioning.open_interest_change_pct < 0 else '' }}">
+        {{ "%+.1f%%"|format(positioning.open_interest_change_pct) if positioning.open_interest_change_pct is not none else "—" }}
+      </div>
+    </div>
+    {% if positioning.liquidations_7d %}
+    <div class="stat-card" title="Total long vs short liquidations over the last 7 days.">
+      <div class="stat-label">Liquidations (7d)</div>
+      <div class="stat-value">
+        <span class="neg">{{ positioning.liquidations_7d.long_usd|money(0) }}</span> /
+        <span class="pos">{{ positioning.liquidations_7d.short_usd|money(0) }}</span>
+      </div>
+      <div class="muted">longs / shorts liquidated ($)</div>
+    </div>
+    {% endif %}
+    {% if positioning.coinbase_premium is not none %}
+    <div class="stat-card" title="Coinbase's price vs the broader market -- positive means US spot demand is running hot relative to offshore venues, negative the reverse.">
+      <div class="stat-label">Coinbase Premium</div>
+      <div class="stat-value {{ 'pos' if positioning.coinbase_premium > 0 else 'neg' if positioning.coinbase_premium < 0 else '' }}">
+        {{ positioning.coinbase_premium|money(3) }}%
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if result.market_maker_ranges %}
+<div class="section">
+  <h3>Market-Maker Range</h3>
+  <p class="muted">Take the ATM call and put, mark each to the mid of its bid/ask, add them together, then add/subtract that from the strike -- the range the options market is pricing in by that date. It's what a market-making desk actually uses; in consolidations it's "almost always right," because that's literally how the desk gets paid.</p>
+  <table>
+    <thead><tr><th>Expiry</th><th>DTE</th><th>ATM Strike</th><th>Straddle Mid</th><th>Low</th><th>High</th><th>Range</th></tr></thead>
+    <tbody>
+      {% for r in result.market_maker_ranges %}
+      <tr>
+        <td class="muted">{{ r.expiry }}</td>
+        <td>{{ r.dte }}</td>
+        <td>{{ r.atm_strike|money(0) }}</td>
+        <td>{{ r.straddle_mid|money }}</td>
+        <td>{{ r.low|money }}</td>
+        <td>{{ r.high|money }}</td>
+        <td class="muted">±{{ r.range_pct|pct(1) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if not is_crypto %}
+<div class="section">
+  <p>{{ result.verdict_reason }}</p>
+  <p class="muted">
+    Base chain as of {{ result.source_timestamp }} (CBOE).
+    {% if result.live_count %}Near-the-money strikes refreshed live via Moomoo just now.{% endif %}
+    Regime: <strong>{{ result.regime }}</strong> gamma.
+  </p>
+</div>
+{% endif %}
+
+{% if not is_crypto or result.chain_picker %}
+
+{% if not is_crypto %}
+<div class="two-col">
+  <div class="section">
+    <h3>Short Leg Window ({{ short_range[0] }}-{{ short_range[1] }} DTE) — Gamma by Strike</h3>
+    <canvas id="shortGexChart" height="220"></canvas>
+  </div>
+  <div class="section">
+    <h3>Long Leg Window ({{ long_range[0] }}-{{ long_range[1] }} DTE) — Gamma by Strike</h3>
+    <canvas id="longGexChart" height="220"></canvas>
+  </div>
+</div>
+
+<div class="two-col">
+  <div class="section">
+    <h3>Attractors (positive gamma — pin candidates)</h3>
+    {% if result.key_strikes.attractors %}
+    <table>
+      <thead><tr><th>Strike</th><th>Distance</th><th>GEX</th></tr></thead>
+      <tbody>
+        {% for k in result.key_strikes.attractors %}
+        <tr>
+          <td>{{ k.strike|money(0) }}</td>
+          <td>{{ ((k.strike - result.spot) / result.spot)|pct(2) }}</td>
+          <td class="pos">{{ k.gex|gexunit }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No significant positive-gamma strikes nearby.</p>
+    {% endif %}
+  </div>
+  <div class="section">
+    <h3>Accelerators (negative gamma — avoid)</h3>
+    {% if result.key_strikes.accelerators %}
+    <table>
+      <thead><tr><th>Strike</th><th>Distance</th><th>GEX</th></tr></thead>
+      <tbody>
+        {% for k in result.key_strikes.accelerators %}
+        <tr>
+          <td>{{ k.strike|money(0) }}</td>
+          <td>{{ ((k.strike - result.spot) / result.spot)|pct(2) }}</td>
+          <td class="neg">{{ k.gex|gexunit }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No significant negative-gamma strikes nearby.</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div class="section">
+  <h3>Strategy Builder</h3>
+  <p class="muted">Click <strong class="side-sell">Bid</strong> to sell (short leg) or <strong class="side-buy">Ask</strong> to buy (long leg) directly in the chain, or drag a marker under the chart to change strike live. Prices are modeled (Black-Scholes off the real chain's IV) — not a live quote or an order.{% if is_crypto %} Chain and IV are Deribit's; there's no GEX/regime modeling for crypto (see the note near the top of this page), so attractor-strike weighting in Find Best Setup below is skipped for these tickers.{% endif %}</p>
+
+  {% if not is_crypto %}
+  <div class="section-header" style="margin-bottom:0.4rem;">
+    <div>
+      <strong>What are you trying to achieve?</strong>
+      <span class="muted" style="display:block; font-size:0.75rem;">Describe your goal in plain English -- e.g. "steady income, don't think this moves much" or "hedge my long position into earnings" -- and it'll pick a strategy type from the six below and load the best real setup for it, using this ticker's actual spot/GEX/vol/key-levels/range.</span>
+    </div>
+  </div>
+  <div class="inline-form" style="margin-bottom:0.3rem;">
+    <input type="text" id="goalInput" placeholder="e.g. I want to collect premium and don't expect a big move" style="flex:1;">
+    <button type="button" id="structureBtn">Structure This</button>
+  </div>
+  <div id="structureResult" style="margin-bottom:1rem;"></div>
+  {% endif %}
+
+  <div class="slider-row" style="max-width:420px;">
+    <div class="slider-label">Strategy Type</div>
+    <select id="strategyTypeSelect">
+      <option value="calendar">Calendar Spread — sell near-term, buy far-term, same strike</option>
+      <option value="diagonal">Diagonal Spread — sell near-term, buy far-term, different strikes</option>
+      <option value="vertical">Vertical Spread — same expiry, different strikes</option>
+      <option value="covered_call">Covered Call — long shares + sell a call against them</option>
+      <option value="cash_secured_put">Cash-Secured Put — sell a put alone</option>
+      <option value="market_maker_strangle">Market-Maker Range Strangle — sell the put and call at the range's edges</option>
+      <option value="long_straddle">Long Straddle — buy call + put, same strike — delta-neutral long vol</option>
+      <option value="long_strangle">Long Strangle — buy OTM call + OTM put — cheaper delta-neutral long vol</option>
+    </select>
+  </div>
+  <p class="muted" id="strategyTypeHint" style="margin-top:0.2rem;"></p>
+
+  <div class="section-header" style="margin-bottom:0.5rem;">
+    <div>
+      <strong>Recommended Setup</strong>
+      <span class="muted" style="display:block; font-size:0.75rem;">Scans real strikes/expiries in your short & long windows for the best modeled return-if-pinned, weighted toward GEX attractor strikes.</span>
+    </div>
+    <button type="button" id="findBestBtn">Find Best Setup</button>
+  </div>
+  <div id="recommendationBox"></div>
+
+  <div class="expiry-strip" id="expiryStrip"></div>
+
+  <div class="builder-grid">
+    <div>
+      <div class="chain-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th colspan="3" style="text-align:center;color:var(--text);">Calls</th>
+              <th></th>
+              <th colspan="3" style="text-align:center;color:var(--text);">Puts</th>
+            </tr>
+            <tr><th>IV</th><th>Bid</th><th>Ask</th><th>Strike</th><th>Bid</th><th>Ask</th><th>IV</th></tr>
+          </thead>
+          <tbody id="chainTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div>
+      <div class="modeling-strip" id="modelingStrip"></div>
+      <div class="greeks-row" id="greeksRow"></div>
+      <div id="greeksExplainBox" style="margin-bottom:0.75rem;"></div>
+      <div id="payoffChartWrap" style="position:relative;">
+        <canvas id="payoffChart" height="230"></canvas>
+        <div class="chart-marker short" id="shortMarker">Short</div>
+        <div class="chart-marker long" id="longMarker">Long</div>
+      </div>
+      <p class="muted" style="margin:0.3rem 0;">Drag anywhere on the chart to pan; scroll to zoom in/out on your cursor; double-click to re-center on spot.</p>
+      <div class="slider-row">
+        <div class="slider-label">T+ (days forward) <span class="value" id="tPlusValue">0d</span></div>
+        <input type="range" id="tPlusSlider" min="0" max="21" value="0" step="1">
+      </div>
+      <div class="slider-row">
+        <div class="slider-label">Chart width <span class="value" id="rangeValue">±8%</span></div>
+        <input type="range" id="rangeSlider" min="2" max="20" value="8" step="1">
+      </div>
+    </div>
+
+    <div>
+      <h4 style="margin-top:0;">Assumptions</h4>
+      <div class="slider-row">
+        <div class="slider-label">Risk-free rate <span class="value" id="rateValue">4.25%</span></div>
+        <input type="range" id="rateSlider" min="0" max="8" value="4.25" step="0.05">
+      </div>
+      <div class="slider-row">
+        <div class="slider-label">Dividend yield <span class="value" id="divValue">1.30%</span></div>
+        <input type="range" id="divSlider" min="0" max="4" value="1.3" step="0.05">
+      </div>
+      <div class="section-header" style="margin-top:1rem;">
+        <h4 style="margin:0;">IV Scenario</h4>
+        <button type="button" id="resetIvBtn">Reset to market</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-label">Short leg IV <span class="value" id="shortIvValue">—</span></div>
+        <input type="range" id="shortIvSlider" min="1" max="150" value="20" step="0.5">
+      </div>
+      <div class="slider-row">
+        <div class="slider-label">Long leg IV <span class="value" id="longIvValue">—</span></div>
+        <input type="range" id="longIvSlider" min="1" max="150" value="20" step="0.5">
+      </div>
+    </div>
+  </div>
+
+  <h4>Trade Legs</h4>
+  <table>
+    <thead><tr><th>Role</th><th>Strike</th><th>Expiry</th><th>DTE</th><th>B/S</th><th>Type</th><th>Mid (model)</th><th></th><th></th></tr></thead>
+    <tbody id="legsTableBody"></tbody>
+  </table>
+
+  <h4>Underlying / Futures Hedge</h4>
+  <p class="muted">Add shares or a futures contract to see how a hedge complements or offsets the options above — the chart, stats and Greeks below all update to the combined position.</p>
+  <form id="hedgeForm" class="inline-form" style="flex-wrap:wrap; align-items:flex-end;">
+    <label>Kind
+      <select id="hedgeKind">
+        <option value="spot">Spot / Shares</option>
+        <option value="futures">Futures</option>
+      </select>
+    </label>
+    <label>Side
+      <select id="hedgeSide">
+        <option value="long">Long</option>
+        <option value="short">Short</option>
+      </select>
+    </label>
+    <label>Qty <input type="number" id="hedgeQty" value="100" step="any" style="width:80px;"></label>
+    <label>Entry price <input type="number" id="hedgeEntry" step="any" style="width:100px;"></label>
+    <label>Multiplier <input type="number" id="hedgeMultiplier" value="1" step="any" style="width:70px;" title="$ P/L per 1-point move per unit. 1 for shares; e.g. 50 for ES, 5 for MES, 20 for NQ."></label>
+    <button type="submit">Add Position</button>
+  </form>
+  <div id="hedgeDisplay" style="margin-top:0.6rem;"></div>
+
+  <div class="card-row" id="statsRow" style="margin-top:1rem;"></div>
+  <p class="muted">Max profit/loss and breakeven are read off the "At Expiry" curve within the current Chart Range — widen the range slider for the full picture on far-apart strikes. Options P/L is per 1 contract (×100 shares); the underlying/futures position is added at its own real quantity and multiplier.</p>
+</div>
+
+{% endif %}
+
+{% if open_positions %}
+<div class="section">
+  <h3>Your Open {{ ticker }} Positions</h3>
+  <table>
+    <thead><tr><th>Group</th><th>Legs</th><th>Entered</th><th>Regime at Entry</th><th>Regime Now</th><th></th></tr></thead>
+    <tbody>
+      {% for p in open_positions %}
+      <tr>
+        <td>{{ p.name }}</td>
+        <td>{{ p.legs|length }}</td>
+        <td>{{ p.legs|map(attribute='entry_date')|min }}</td>
+        <td>{{ p.entry_snapshot.regime if p.entry_snapshot else "—" }}</td>
+        <td>{{ result.regime }}</td>
+        <td>{% if p.regime_changed %}<span class="badge stale">regime changed — review</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if recent_snapshots %}
+<div class="section">
+  <h3>Recent Snapshots</h3>
+  <table>
+    <thead><tr><th>Captured</th><th>Spot</th><th>Net GEX</th><th>Flip</th><th>Regime</th><th>Verdict</th></tr></thead>
+    <tbody>
+      {% for s in recent_snapshots %}
+      <tr>
+        <td>{{ s.captured_at }}</td>
+        <td>{{ s.spot_price|money }}</td>
+        <td class="{{ 'pos' if s.net_gex > 0 else 'neg' }}">{{ s.net_gex|gexunit }}</td>
+        <td>{{ s.flip_level|money if s.flip_level is not none else "—" }}</td>
+        <td>{{ s.regime }}</td>
+        <td><span class="verdict-pill {{ s.verdict }}">{{ s.verdict }}</span></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<script src="/static/chart.umd.js"></script>
+<script>
+  function barChart(id, byStrike, spot) {
+    const el = document.getElementById(id);
+    if (!el) return; // canvas doesn't exist for crypto -- GEX charts stay equity-only
+    const entries = Object.entries(byStrike).sort((a, b) => Number(a[0]) - Number(b[0]));
+    const ctx = el.getContext('2d');
+    new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels: entries.map(([k]) => k),
+        datasets: [{
+          data: entries.map(([, v]) => v),
+          backgroundColor: entries.map(([, v]) => v >= 0 ? '#2ee08a' : '#ff4d5e'),
+        }],
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { display: false } },
+        scales: { x: { ticks: { maxTicksLimit: 12 } } },
+      },
+    });
+  }
+
+  barChart('shortGexChart', {{ (result.short_by_strike or {})|tojson }}, {{ result.spot }});
+  barChart('longGexChart', {{ (result.long_by_strike or {})|tojson }}, {{ result.spot }});
+
+  // Curve-percentile color: cool/green for cheap legs, warm/red for rich
+  // ones, straight-line interpolated -- matches the pos/neg palette used
+  // elsewhere on this page (see barChart above) rather than introducing a
+  // new one.
+  function ivTermChart(id, points, hvWindows) {
+    const el = document.getElementById(id);
+    if (!el || !points.length) return;
+    const ctx = el.getContext('2d');
+    const datasets = [{
+      label: 'IV',
+      data: points.map(p => ({ x: p.dte, y: p.iv * 100 })),
+      borderColor: '#5b8cff',
+      pointBackgroundColor: points.map(p => {
+        if (p.curve_percentile === null || p.curve_percentile === undefined) return '#5b8cff';
+        const t = p.curve_percentile / 100;
+        const r = Math.round(46 + (255 - 46) * t);
+        const g = Math.round(224 + (77 - 224) * t);
+        const b = Math.round(138 + (94 - 138) * t);
+        return `rgb(${r}, ${g}, ${b})`;
+      }),
+      pointRadius: 5,
+      pointHoverRadius: 7,
+      tension: 0.25,
+      fill: false,
+    }];
+
+    // Not a full HV term structure (this app doesn't compute realized vol at
+    // arbitrary matched windows) -- these are Moomoo's own fixed 30/60/90/
+    // 120/365d realized-vol readings, plotted at their real tenor on the
+    // same DTE axis so they line up against the IV curve for reference.
+    const hvPoints = (hvWindows || []).filter(w => w.days !== null && w.days !== undefined && w.value !== null && w.value !== undefined);
+    if (hvPoints.length) {
+      datasets.push({
+        label: 'HV (fixed windows)',
+        data: hvPoints.map(w => ({ x: w.days, y: w.value })),
+        borderColor: '#ffb454',
+        pointBackgroundColor: '#ffb454',
+        borderDash: [6, 4],
+        pointRadius: 4,
+        pointHoverRadius: 6,
+        tension: 0.2,
+        fill: false,
+      });
+    }
+
+    new Chart(ctx, {
+      type: 'line',
+      data: { datasets },
+      options: {
+        responsive: true,
+        plugins: {
+          legend: { display: hvPoints.length > 0, labels: { boxWidth: 12 } },
+          tooltip: {
+            callbacks: {
+              label: (item) => {
+                if (item.datasetIndex === 1) return `HV ${item.parsed.y.toFixed(1)}% (${item.parsed.x}d window)`;
+                const pct = points[item.dataIndex].curve_percentile;
+                const base = `IV ${item.parsed.y.toFixed(1)}%`;
+                return pct === null || pct === undefined ? base : `${base} -- curve pctile ${pct.toFixed(0)}`;
+              },
+            },
+          },
+        },
+        scales: {
+          x: { type: 'linear', title: { display: true, text: 'DTE (days)' }, ticks: { maxTicksLimit: 12 } },
+          y: { ticks: { callback: (v) => v + '%' } },
+        },
+      },
+    });
+  }
+  ivTermChart('ivTermChart', {{ (result.term_structure or [])|tojson }}, {{ (vol_stats.hv_windows or [])|tojson }});
+
+  // ---------------------------------------------------------- Strategy Builder
+  (function () {
+    const chainData = {{ result.chain_picker|tojson }};
+    const spot = {{ result.spot }};
+    const ticker = {{ ticker|tojson }};
+    const initialShortTarget = {{ result.short_dte if result.short_dte is not none else short_range[0] }};
+    const initialLongTarget = {{ result.long_dte if result.long_dte is not none else long_range[0] }};
+    const initialStrikeTarget = {{ result.strike if result.strike is not none else result.spot }};
+    const SHORT_RANGE = {{ short_range|tojson }};
+    const LONG_RANGE = {{ long_range|tojson }};
+    const attractorStrikes = new Set(({{ result.key_strikes.attractors|tojson }}).map(a => a.strike));
+    const gexRegime = {{ result.regime|tojson }};
+    const keyLevels = {{ key_levels|tojson }}; // [{price, touches, type: 'support'|'resistance'|'support/resistance'|'50-day MA'|'200-day MA'|'round number'}]
+    const mmRanges = {{ (result.market_maker_ranges or [])|tojson }}; // [{expiry, dte, atm_strike, straddle_mid, low, high, range_pct}]
+
+    // Nearest key level to a strike within tolerance, or null. Used to
+    // boost/flag Find Best Setup candidates that sit near a real technical
+    // level (swing high/low, moving average, round number) -- not just
+    // wherever the option greeks happen to line up.
+    function nearestKeyLevel(strike, tolerancePct = 0.01) {
+      let best = null;
+      for (const lvl of keyLevels) {
+        const dist = Math.abs(strike - lvl.price) / lvl.price;
+        if (dist <= tolerancePct && (!best || dist < best.dist)) best = { ...lvl, dist };
+      }
+      return best;
+    }
+    function keyLevelBonus(strike) {
+      return nearestKeyLevel(strike) ? 0.1 : 0;
+    }
+    function candidateBadge(strike, isAttractor) {
+      const parts = [];
+      if (isAttractor) parts.push('GEX attractor');
+      const lvl = nearestKeyLevel(strike);
+      if (lvl) parts.push(`near ${lvl.type} (${lvl.price.toLocaleString(undefined, { maximumFractionDigits: 2 })})`);
+      return parts.length ? parts.join(' · ') : null;
+    }
+
+    if (!chainData.expiries.length) return;
+
+    let shortLeg = null, longLeg = null;
+    let extraLegs = []; // option legs beyond the two named slots (3rd, 4th, ... click)
+
+    // -- Black-Scholes ------------------------------------------------
+    function normCdf(x) {
+      const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741, a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+      const sign = x < 0 ? -1 : 1;
+      x = Math.abs(x) / Math.SQRT2;
+      const t = 1 / (1 + p * x);
+      const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
+      return 0.5 * (1 + sign * y);
+    }
+    function normPdf(x) { return Math.exp(-0.5 * x * x) / Math.sqrt(2 * Math.PI); }
+
+    function bsD1D2(S, K, T, sigma, r, q) {
+      T = Math.max(T, 1 / (365 * 24));
+      sigma = Math.max(sigma, 0.0001);
+      const d1 = (Math.log(S / K) + (r - q + 0.5 * sigma * sigma) * T) / (sigma * Math.sqrt(T));
+      return [d1, d1 - sigma * Math.sqrt(T), T];
+    }
+    function bsPrice(S, K, T, sigma, r, q, type) {
+      if (T <= 0) return type === 'call' ? Math.max(S - K, 0) : Math.max(K - S, 0);
+      const [d1, d2] = bsD1D2(S, K, T, sigma, r, q);
+      const qd = Math.exp(-q * T), rd = Math.exp(-r * T);
+      return type === 'call'
+        ? S * qd * normCdf(d1) - K * rd * normCdf(d2)
+        : K * rd * normCdf(-d2) - S * qd * normCdf(-d1);
+    }
+    function bsGreeks(S, K, T, sigma, r, q, type) {
+      if (T <= 0) {
+        const intrinsicDelta = type === 'call' ? (S > K ? 1 : 0) : (S < K ? -1 : 0);
+        return { delta: intrinsicDelta, gamma: 0, theta: 0, vega: 0 };
+      }
+      const [d1, d2, Tc] = bsD1D2(S, K, T, sigma, r, q);
+      const qd = Math.exp(-q * Tc), rd = Math.exp(-r * Tc);
+      const gamma = qd * normPdf(d1) / (S * sigma * Math.sqrt(Tc));
+      const vega = S * qd * normPdf(d1) * Math.sqrt(Tc) / 100;
+      let delta, theta;
+      if (type === 'call') {
+        delta = qd * normCdf(d1);
+        theta = (-(S * qd * normPdf(d1) * sigma) / (2 * Math.sqrt(Tc)) - r * K * rd * normCdf(d2) + q * S * qd * normCdf(d1)) / 365;
+      } else {
+        delta = qd * (normCdf(d1) - 1);
+        theta = (-(S * qd * normPdf(d1) * sigma) / (2 * Math.sqrt(Tc)) + r * K * rd * normCdf(-d2) - q * S * qd * normCdf(-d1)) / 365;
+      }
+      return { delta, gamma, theta, vega };
+    }
+
+    // -- Chain lookups --------------------------------------------------
+    function nearestExpiry(targetDte) {
+      return chainData.expiries.reduce((best, e) => Math.abs(e.dte - targetDte) < Math.abs(best.dte - targetDte) ? e : best);
+    }
+    function expiryByDte(dte) { return chainData.expiries.find(e => e.dte === dte); }
+    function findContract(dte, strike, type) {
+      const exp = expiryByDte(dte);
+      if (!exp) return null;
+      const s = exp.strikes.find(s => s.strike === strike);
+      return (s && s[type]) ? s[type] : null;
+    }
+    function nearestStrikeInExpiry(exp, target) {
+      return exp.strikes.reduce((best, s) => Math.abs(s.strike - target) < Math.abs(best.strike - target) ? s : best).strike;
+    }
+
+    // -- Recommendation engine --------------------------------------------
+    // Scans real strikes shared between every short-window/long-window expiry
+    // pair for a long calendar, scoring each by modeled return-if-pinned
+    // (long leg's remaining value at the strike when the short leg expires,
+    // net of the real debit paid) and boosting strikes that sit on a real
+    // GEX attractor -- more likely to actually pin there.
+    // A real two-sided market on both legs, with a spread that isn't a red
+    // flag for "nobody's really quoting this" -- deep ITM/OTM strikes near
+    // the edge of the chain window often carry a token non-zero ask with a
+    // zero or near-zero bid, which produces a tiny, meaningless "debit" and
+    // wildly inflated ROI if not screened out here.
+    function hasRealMarket(c) {
+      if (!c || c.bid <= 0 || c.ask <= 0) return false;
+      const mid = (c.bid + c.ask) / 2;
+      return (c.ask - c.bid) / mid <= 0.5;
+    }
+
+    // Every finder below returns candidates in one normalized shape so
+    // renderRecommendations can display and load any of them generically:
+    // { strategyType, title, subtitle, badge, metric1Label/Value/Class,
+    //   metric2Label/Value/Class, score, load() }. load() sets shortLeg/
+    // longLeg/underlyingPositions/strategyTypeSelect to match -- calling it
+    // is equivalent to picking that candidate's strategy type from the
+    // dropdown and manually dialing in its exact strikes/expiries.
+
+    function findCalendarCandidates() {
+      const shortExpiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= SHORT_RANGE[1]);
+      const longExpiries = chainData.expiries.filter(e => e.dte >= LONG_RANGE[0] && e.dte <= LONG_RANGE[1]);
+      // Cheap pre-filter to shrink the search space before the precise
+      // delta-based near-money check below; matches the widest window the
+      // chain data itself covers, so it never excludes a strike the delta
+      // filter would otherwise have kept.
+      const NEAR_MONEY_PCT = 0.05;
+      const r = Number(rateSlider.value) / 100, q = Number(divSlider.value) / 100;
+      const out = [];
+      for (const se of shortExpiries) {
+        const seStrikes = new Set(se.strikes.map(s => s.strike));
+        for (const le of longExpiries) {
+          for (const s of le.strikes) {
+            if (!seStrikes.has(s.strike)) continue;
+            if (Math.abs(s.strike - spot) / spot > NEAR_MONEY_PCT) continue;
+            for (const type of ['call', 'put']) {
+              const shortC = findContract(se.dte, s.strike, type);
+              const longC = findContract(le.dte, s.strike, type);
+              if (!hasRealMarket(shortC) || !hasRealMarket(longC)) continue;
+              // Raw strike-distance-from-spot isn't a reliable "near the
+              // money" test for short-dated options -- delta is steep near
+              // expiry, so a fixed % band can still admit strikes that are
+              // effectively deep ITM/OTM for a 1-2 DTE contract. Delta
+              // directly reflects that, regardless of DTE.
+              if (Math.abs(shortC.delta) < 0.3 || Math.abs(shortC.delta) > 0.7) continue;
+              const shortMid = (shortC.bid + shortC.ask) / 2;
+              const longMid = (longC.bid + longC.ask) / 2;
+              const debit = longMid - shortMid;
+              // A calendar's debit should be a meaningful fraction of the
+              // underlying (rule of thumb: at least ~0.1% of spot) --
+              // anything smaller is almost always a stale/thin quote
+              // artifact, not a real tradable edge.
+              if (debit <= spot * 0.001) continue;
+              const longValueAtPin = bsPrice(s.strike, s.strike, (le.dte - se.dte) / 365, longC.iv || 0.2, r, q, type);
+              const peakPL = longValueAtPin - debit;
+              const roi = peakPL / debit;
+              const isAttractor = attractorStrikes.has(s.strike);
+              out.push({
+                strategyType: 'calendar',
+                title: `${s.strike.toLocaleString()} ${type === 'call' ? 'Call' : 'Put'}`,
+                subtitle: `Sell ${se.expiry} (${se.dte}d) / Buy ${le.expiry} (${le.dte}d)`,
+                badge: candidateBadge(s.strike, isAttractor),
+                metric1Label: 'Debit', metric1Value: debit.toFixed(2), metric1Class: '',
+                metric2Label: 'Return if pinned', metric2Value: (roi * 100).toFixed(0) + '%', metric2Class: roi >= 0 ? 'pos' : 'neg',
+                score: roi + (isAttractor ? 0.15 : 0) + keyLevelBonus(s.strike),
+                load: () => {
+                  strategyTypeSelect.value = 'calendar';
+                  strategyTypeHint.textContent = STRATEGY_HINTS.calendar;
+                  underlyingPositions = []; extraLegs = [];
+                  currentViewDte = se.dte;
+                  setLeg('short', se.dte, se.expiry, s.strike, type, false);
+                  setLeg('long', le.dte, le.expiry, s.strike, type, false);
+                },
+              });
+            }
+          }
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    function findDiagonalCandidates() {
+      const shortExpiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= SHORT_RANGE[1]);
+      const longExpiries = chainData.expiries.filter(e => e.dte >= LONG_RANGE[0] && e.dte <= LONG_RANGE[1]);
+      const NEAR_MONEY_PCT = 0.05;
+      // A diagonal's long leg sits at a different strike than the short leg
+      // -- rather than scanning every strike in the chain (combinatorial
+      // blowup across two expiries), try a small set of spot-relative
+      // offsets on each side, matching how applyStrategyPreset dials in its
+      // own diagonal default.
+      const TILT_OFFSETS = [0.01, 0.02, 0.03, -0.01, -0.02, -0.03];
+      const r = Number(rateSlider.value) / 100, q = Number(divSlider.value) / 100;
+      const out = [];
+      for (const se of shortExpiries) {
+        for (const s of se.strikes) {
+          if (Math.abs(s.strike - spot) / spot > NEAR_MONEY_PCT) continue;
+          for (const type of ['call', 'put']) {
+            const shortC = findContract(se.dte, s.strike, type);
+            if (!hasRealMarket(shortC) || Math.abs(shortC.delta) < 0.3 || Math.abs(shortC.delta) > 0.7) continue;
+            for (const le of longExpiries) {
+              const tried = new Set();
+              for (const off of TILT_OFFSETS) {
+                const longStrike = nearestStrikeInExpiry(le, spot * (1 + off));
+                if (longStrike === s.strike || tried.has(longStrike)) continue;
+                tried.add(longStrike);
+                const longC = findContract(le.dte, longStrike, type);
+                if (!hasRealMarket(longC)) continue;
+                const shortMid = (shortC.bid + shortC.ask) / 2;
+                const longMid = (longC.bid + longC.ask) / 2;
+                const debit = longMid - shortMid;
+                if (debit <= spot * 0.001) continue;
+                const longValueAtPin = bsPrice(longStrike, s.strike, (le.dte - se.dte) / 365, longC.iv || 0.2, r, q, type);
+                const peakPL = longValueAtPin - debit;
+                const roi = peakPL / debit;
+                const isAttractor = attractorStrikes.has(s.strike);
+                out.push({
+                  strategyType: 'diagonal',
+                  title: `${s.strike.toLocaleString()}/${longStrike.toLocaleString()} ${type === 'call' ? 'Call' : 'Put'}`,
+                  subtitle: `Sell ${se.expiry} (${se.dte}d) ${s.strike} / Buy ${le.expiry} (${le.dte}d) ${longStrike}`,
+                  badge: candidateBadge(s.strike, isAttractor),
+                  metric1Label: 'Debit', metric1Value: debit.toFixed(2), metric1Class: '',
+                  metric2Label: 'Return if pinned', metric2Value: (roi * 100).toFixed(0) + '%', metric2Class: roi >= 0 ? 'pos' : 'neg',
+                  score: roi + (isAttractor ? 0.15 : 0) + keyLevelBonus(s.strike),
+                  load: () => {
+                    strategyTypeSelect.value = 'diagonal';
+                    strategyTypeHint.textContent = STRATEGY_HINTS.diagonal;
+                    underlyingPositions = []; extraLegs = [];
+                    currentViewDte = se.dte;
+                    setLeg('short', se.dte, se.expiry, s.strike, type, false);
+                    setLeg('long', le.dte, le.expiry, longStrike, type, false);
+                  },
+                });
+              }
+            }
+          }
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    function findVerticalCandidates() {
+      // Same expiry, two strikes -- span both the short and long windows
+      // since a vertical isn't a time-decay play the way a calendar is.
+      const expiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= LONG_RANGE[1]);
+      const out = [];
+      for (const exp of expiries) {
+        const sortedStrikes = exp.strikes.map(s => s.strike).sort((a, b) => a - b);
+        for (const type of ['call', 'put']) {
+          for (const s of exp.strikes) {
+            const shortC = findContract(exp.dte, s.strike, type);
+            if (!hasRealMarket(shortC)) continue;
+            const d = Math.abs(shortC.delta);
+            // Sell the wing at a "high probability" delta band, credit-spread style.
+            if (d < 0.15 || d > 0.35) continue;
+            const idx = sortedStrikes.indexOf(s.strike);
+            const wingIndices = type === 'call' ? [idx + 1, idx + 2, idx + 3] : [idx - 1, idx - 2, idx - 3];
+            for (const wIdx of wingIndices) {
+              const longStrike = sortedStrikes[wIdx];
+              if (longStrike === undefined) continue;
+              const longC = findContract(exp.dte, longStrike, type);
+              if (!hasRealMarket(longC)) continue;
+              const shortMid = (shortC.bid + shortC.ask) / 2;
+              const longMid = (longC.bid + longC.ask) / 2;
+              const credit = shortMid - longMid;
+              if (credit <= 0) continue;
+              const width = Math.abs(longStrike - s.strike);
+              const maxLoss = width - credit;
+              if (maxLoss <= 0) continue;
+              const returnPct = credit / maxLoss;
+              const isAttractor = attractorStrikes.has(s.strike);
+              out.push({
+                strategyType: 'vertical',
+                title: `${s.strike.toLocaleString()}/${longStrike.toLocaleString()} ${type === 'call' ? 'Call' : 'Put'} spread`,
+                subtitle: `Sell ${s.strike} / Buy ${longStrike}, ${exp.expiry} (${exp.dte}d)`,
+                badge: candidateBadge(s.strike, isAttractor),
+                metric1Label: 'Credit', metric1Value: credit.toFixed(2), metric1Class: '',
+                metric2Label: 'Return on risk', metric2Value: (returnPct * 100).toFixed(0) + '%', metric2Class: returnPct >= 0 ? 'pos' : 'neg',
+                score: returnPct + (isAttractor ? 0.15 : 0) + keyLevelBonus(s.strike),
+                load: () => {
+                  strategyTypeSelect.value = 'vertical';
+                  strategyTypeHint.textContent = STRATEGY_HINTS.vertical;
+                  underlyingPositions = []; extraLegs = [];
+                  currentViewDte = exp.dte;
+                  setLeg('short', exp.dte, exp.expiry, s.strike, type, false);
+                  setLeg('long', exp.dte, exp.expiry, longStrike, type, false);
+                },
+              });
+            }
+          }
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    function findCoveredCallCandidates() {
+      const shortExpiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= SHORT_RANGE[1]);
+      const out = [];
+      for (const se of shortExpiries) {
+        for (const s of se.strikes) {
+          if (s.strike <= spot) continue; // covered call sells an OTM call
+          const c = findContract(se.dte, s.strike, 'call');
+          if (!hasRealMarket(c)) continue;
+          const d = Math.abs(c.delta);
+          if (d < 0.15 || d > 0.35) continue;
+          const premium = (c.bid + c.ask) / 2;
+          const returnIfCalled = (s.strike - spot + premium) / spot;
+          const annualized = returnIfCalled * (365 / se.dte);
+          const cushion = premium / spot;
+          const isAttractor = attractorStrikes.has(s.strike);
+          out.push({
+            strategyType: 'covered_call',
+            title: `${s.strike.toLocaleString()} Call`,
+            subtitle: `Long 100 shares @ ${spot.toFixed(2)} / Sell ${se.expiry} (${se.dte}d)`,
+            badge: candidateBadge(s.strike, isAttractor),
+            metric1Label: 'Return if called (ann.)', metric1Value: (annualized * 100).toFixed(0) + '%', metric1Class: annualized >= 0 ? 'pos' : 'neg',
+            metric2Label: 'Downside cushion', metric2Value: (cushion * 100).toFixed(1) + '%', metric2Class: '',
+            score: annualized + (isAttractor ? 0.15 : 0) + keyLevelBonus(s.strike),
+            load: () => {
+              strategyTypeSelect.value = 'covered_call';
+              strategyTypeHint.textContent = STRATEGY_HINTS.covered_call;
+              longLeg = null; extraLegs = [];
+              currentViewDte = se.dte;
+              setLeg('short', se.dte, se.expiry, s.strike, 'call', false);
+              underlyingPositions = [{ kind: 'spot', side: 'long', qty: 100, entryPrice: spot, multiplier: 1 }];
+            },
+          });
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    function findCashSecuredPutCandidates() {
+      const shortExpiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= SHORT_RANGE[1]);
+      const out = [];
+      for (const se of shortExpiries) {
+        for (const s of se.strikes) {
+          if (s.strike >= spot) continue; // CSP sells an OTM put
+          const c = findContract(se.dte, s.strike, 'put');
+          if (!hasRealMarket(c)) continue;
+          const d = Math.abs(c.delta);
+          if (d < 0.15 || d > 0.35) continue;
+          const premium = (c.bid + c.ask) / 2;
+          const yieldPct = premium / s.strike;
+          const annualized = yieldPct * (365 / se.dte);
+          const marginOfSafety = (spot - s.strike) / spot;
+          const isAttractor = attractorStrikes.has(s.strike);
+          out.push({
+            strategyType: 'cash_secured_put',
+            title: `${s.strike.toLocaleString()} Put`,
+            subtitle: `Sell ${se.expiry} (${se.dte}d), cash-secured`,
+            badge: candidateBadge(s.strike, isAttractor),
+            metric1Label: 'Yield (annualized)', metric1Value: (annualized * 100).toFixed(0) + '%', metric1Class: annualized >= 0 ? 'pos' : 'neg',
+            metric2Label: 'Margin of safety', metric2Value: (marginOfSafety * 100).toFixed(1) + '%', metric2Class: '',
+            score: annualized + (isAttractor ? 0.15 : 0) + keyLevelBonus(s.strike),
+            load: () => {
+              strategyTypeSelect.value = 'cash_secured_put';
+              strategyTypeHint.textContent = STRATEGY_HINTS.cash_secured_put;
+              longLeg = null; extraLegs = [];
+              underlyingPositions = []; extraLegs = [];
+              currentViewDte = se.dte;
+              setLeg('short', se.dte, se.expiry, s.strike, 'put', false);
+            },
+          });
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    // Sells the put near the market-maker range's low and the call near its
+    // high, same expiry (see the Market-Maker Range section above) -- the
+    // direct trade implied by that range: collect the premium the options
+    // market itself is pricing for staying inside it. Both legs sold, so
+    // unlike every other strategy here this one has no "long" leg at all --
+    // the long slot holds the call, marked sold via setLeg's side override.
+    function findMarketMakerStrangleCandidates() {
+      const out = [];
+      for (const mm of mmRanges) {
+        if (mm.dte < SHORT_RANGE[0] || mm.dte > SHORT_RANGE[1]) continue;
+        const exp = expiryByDte(mm.dte);
+        if (!exp) continue;
+        const putStrike = nearestStrikeInExpiry(exp, mm.low);
+        const callStrike = nearestStrikeInExpiry(exp, mm.high);
+        if (putStrike >= callStrike) continue; // range collapsed onto one strike -- not a real strangle
+        const putC = findContract(mm.dte, putStrike, 'put');
+        const callC = findContract(mm.dte, callStrike, 'call');
+        if (!hasRealMarket(putC) || !hasRealMarket(callC)) continue;
+        const putMid = (putC.bid + putC.ask) / 2;
+        const callMid = (callC.bid + callC.ask) / 2;
+        const credit = putMid + callMid;
+        if (credit <= 0) continue;
+        const breakevenLow = putStrike - credit;
+        const breakevenHigh = callStrike + credit;
+        const isAttractor = attractorStrikes.has(putStrike) || attractorStrikes.has(callStrike);
+        out.push({
+          strategyType: 'market_maker_strangle',
+          title: `${putStrike.toLocaleString()}P / ${callStrike.toLocaleString()}C`,
+          subtitle: `Sell both, ${mm.expiry} (${mm.dte}d) — range priced ${mm.low.toFixed(0)}-${mm.high.toFixed(0)}`,
+          badge: candidateBadge(putStrike, isAttractor) || candidateBadge(callStrike, isAttractor),
+          metric1Label: 'Combined Credit', metric1Value: credit.toFixed(2), metric1Class: 'pos',
+          metric2Label: 'Breakeven Range', metric2Value: `${breakevenLow.toFixed(0)}-${breakevenHigh.toFixed(0)}`, metric2Class: '',
+          score: (credit / spot) + (isAttractor ? 0.15 : 0) + keyLevelBonus(putStrike) + keyLevelBonus(callStrike),
+          load: () => {
+            strategyTypeSelect.value = 'market_maker_strangle';
+            strategyTypeHint.textContent = STRATEGY_HINTS.market_maker_strangle;
+            underlyingPositions = []; extraLegs = [];
+            currentViewDte = mm.dte;
+            setLeg('short', mm.dte, mm.expiry, putStrike, 'put', false, 'sell');
+            setLeg('long', mm.dte, mm.expiry, callStrike, 'call', false, 'sell');
+          },
+        });
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    // Buy a call and a put at the same strike (ATM) and expiry -- the
+    // classic delta-neutral long-vol bet: profits from a big move in
+    // EITHER direction, loses the full debit to time decay if price just
+    // sits there. Ranked by breakeven width as a % of spot (tighter =
+    // less of a move needed to profit, the cost-efficiency a straddle
+    // buyer actually cares about) -- deliberately NOT boosted by GEX
+    // attractor proximity like the premium-selling finders above: an
+    // attractor is a dealer PINNING zone, which works against a long-vol
+    // trade, not for it.
+    function findLongStraddleCandidates() {
+      const expiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= LONG_RANGE[1]);
+      const out = [];
+      for (const exp of expiries) {
+        const strike = nearestStrikeInExpiry(exp, spot);
+        const callC = findContract(exp.dte, strike, 'call');
+        const putC = findContract(exp.dte, strike, 'put');
+        if (!hasRealMarket(callC) || !hasRealMarket(putC)) continue;
+        const callMid = (callC.bid + callC.ask) / 2;
+        const putMid = (putC.bid + putC.ask) / 2;
+        const debit = callMid + putMid;
+        if (debit <= 0) continue;
+        const breakevenLow = strike - debit;
+        const breakevenHigh = strike + debit;
+        const breakevenWidthPct = (2 * debit) / spot;
+        out.push({
+          strategyType: 'long_straddle',
+          title: `${strike.toLocaleString()} Straddle`,
+          subtitle: `Buy both, ${exp.expiry} (${exp.dte}d)`,
+          badge: null,
+          metric1Label: 'Debit', metric1Value: debit.toFixed(2), metric1Class: 'neg',
+          metric2Label: 'Breakeven Range', metric2Value: `${breakevenLow.toFixed(0)}-${breakevenHigh.toFixed(0)}`, metric2Class: '',
+          score: -breakevenWidthPct,
+          load: () => {
+            strategyTypeSelect.value = 'long_straddle';
+            strategyTypeHint.textContent = STRATEGY_HINTS.long_straddle;
+            underlyingPositions = []; extraLegs = [];
+            currentViewDte = exp.dte;
+            setLeg('short', exp.dte, exp.expiry, strike, 'put', false, 'buy');
+            setLeg('long', exp.dte, exp.expiry, strike, 'call', false, 'buy');
+          },
+        });
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    // Same delta-neutral long-vol idea as the straddle above, but the call
+    // and put each come from the ~15-35 delta wing band findVerticalCandidates
+    // uses for its short wings (here bought, not sold) -- cheaper than a
+    // straddle since both legs start further from the money, at the cost
+    // of needing a bigger move to reach breakeven.
+    function findLongStrangleCandidates() {
+      const expiries = chainData.expiries.filter(e => e.dte >= SHORT_RANGE[0] && e.dte <= LONG_RANGE[1]);
+      const out = [];
+      for (const exp of expiries) {
+        const calls = exp.strikes.filter(s => {
+          const c = findContract(exp.dte, s.strike, 'call');
+          return hasRealMarket(c) && c.delta !== undefined && Math.abs(c.delta) >= 0.15 && Math.abs(c.delta) <= 0.35;
+        });
+        const puts = exp.strikes.filter(s => {
+          const c = findContract(exp.dte, s.strike, 'put');
+          return hasRealMarket(c) && c.delta !== undefined && Math.abs(c.delta) >= 0.15 && Math.abs(c.delta) <= 0.35;
+        });
+        for (const callS of calls) {
+          const callC = findContract(exp.dte, callS.strike, 'call');
+          for (const putS of puts) {
+            if (putS.strike >= callS.strike) continue;
+            const putC = findContract(exp.dte, putS.strike, 'put');
+            const callMid = (callC.bid + callC.ask) / 2;
+            const putMid = (putC.bid + putC.ask) / 2;
+            const debit = callMid + putMid;
+            if (debit <= 0) continue;
+            const breakevenLow = putS.strike - debit;
+            const breakevenHigh = callS.strike + debit;
+            const breakevenWidthPct = (breakevenHigh - breakevenLow) / spot;
+            out.push({
+              strategyType: 'long_strangle',
+              title: `${putS.strike.toLocaleString()}P / ${callS.strike.toLocaleString()}C`,
+              subtitle: `Buy both, ${exp.expiry} (${exp.dte}d)`,
+              badge: null,
+              metric1Label: 'Debit', metric1Value: debit.toFixed(2), metric1Class: 'neg',
+              metric2Label: 'Breakeven Range', metric2Value: `${breakevenLow.toFixed(0)}-${breakevenHigh.toFixed(0)}`, metric2Class: '',
+              score: -breakevenWidthPct,
+              load: () => {
+                strategyTypeSelect.value = 'long_strangle';
+                strategyTypeHint.textContent = STRATEGY_HINTS.long_strangle;
+                underlyingPositions = []; extraLegs = [];
+                currentViewDte = exp.dte;
+                setLeg('short', exp.dte, exp.expiry, putS.strike, 'put', false, 'buy');
+                setLeg('long', exp.dte, exp.expiry, callS.strike, 'call', false, 'buy');
+              },
+            });
+          }
+        }
+      }
+      out.sort((a, b) => b.score - a.score);
+      return out;
+    }
+
+    const STRATEGY_FINDERS = {
+      calendar: findCalendarCandidates,
+      diagonal: findDiagonalCandidates,
+      vertical: findVerticalCandidates,
+      covered_call: findCoveredCallCandidates,
+      cash_secured_put: findCashSecuredPutCandidates,
+      market_maker_strangle: findMarketMakerStrangleCandidates,
+      long_straddle: findLongStraddleCandidates,
+      long_strangle: findLongStrangleCandidates,
+    };
+    const STRATEGY_LABELS = {
+      calendar: 'Calendar Spread',
+      diagonal: 'Diagonal Spread',
+      vertical: 'Vertical Spread',
+      covered_call: 'Covered Call',
+      cash_secured_put: 'Cash-Secured Put',
+      market_maker_strangle: 'Market-Maker Range Strangle',
+      long_straddle: 'Long Straddle',
+      long_strangle: 'Long Strangle',
+    };
+
+    function renderRecommendations() {
+      const box = el('recommendationBox');
+      let warning = '';
+      if (gexRegime !== 'positive') {
+        warning = '<p class="empty">Net GEX is negative right now -- trending/dangerous conditions for the time-decay/premium-selling strategies here (calendars, covered calls, cash-secured puts, the market-maker strangle). These are still ranked by modeled return, but consider waiting for a flip back positive before entering. The long straddle/strangle below are the flip side of that same read -- negative gamma is generally supportive for a long-vol trade, not a warning sign.</p>';
+      }
+
+      const sections = Object.keys(STRATEGY_LABELS).map(type => {
+        let top = [];
+        try {
+          top = STRATEGY_FINDERS[type]().slice(0, 2);
+        } catch (e) {
+          top = [];
+        }
+        if (!top.length) {
+          return `<div class="rec-section"><h4>${STRATEGY_LABELS[type]}</h4><p class="empty">No liquid candidates found right now.</p></div>`;
+        }
+        return `<div class="rec-section"><h4>${STRATEGY_LABELS[type]}</h4>` + top.map((c, i) => `
+          <div class="rec-card ${i === 0 ? 'best' : ''}">
+            <div class="rec-main">
+              <strong>${c.title}</strong>
+              &nbsp;·&nbsp; ${c.subtitle}
+              ${c.badge ? `<span class="badge open">${c.badge}</span>` : ''}
+            </div>
+            <div class="rec-stats">
+              <span>${c.metric1Label} <span class="value ${c.metric1Class}">${c.metric1Value}</span></span>
+              <span>${c.metric2Label} <span class="value ${c.metric2Class}">${c.metric2Value}</span></span>
+              <button type="button" data-type="${type}" data-i="${i}">Load This</button>
+            </div>
+          </div>
+        `).join('') + `</div>`;
+      });
+
+      box.innerHTML = warning + sections.join('');
+      box.querySelectorAll('button[data-type]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const candidates = STRATEGY_FINDERS[btn.dataset.type]();
+          const c = candidates[Number(btn.dataset.i)];
+          if (!c) return;
+          c.load();
+          refreshAll();
+          el('payoffChartWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+    }
+
+    // -- DOM refs ---------------------------------------------------------
+    const el = id => document.getElementById(id);
+    const expiryStrip = el('expiryStrip');
+    const chainTableBody = el('chainTableBody');
+    const legsTableBody = el('legsTableBody');
+    const statsRow = el('statsRow');
+    const greeksRow = el('greeksRow');
+    const greeksExplainBox = el('greeksExplainBox');
+    const tPlusSlider = el('tPlusSlider'), tPlusValue = el('tPlusValue');
+    const rangeSlider = el('rangeSlider'), rangeValue = el('rangeValue');
+    const rateSlider = el('rateSlider'), rateValue = el('rateValue');
+    const divSlider = el('divSlider'), divValue = el('divValue');
+    const shortIvSlider = el('shortIvSlider'), shortIvValue = el('shortIvValue');
+    const longIvSlider = el('longIvSlider'), longIvValue = el('longIvValue');
+    const resetIvBtn = el('resetIvBtn');
+    const shortMarker = el('shortMarker'), longMarker = el('longMarker');
+    const payoffChartWrap = el('payoffChartWrap');
+    const modelingStrip = el('modelingStrip');
+    const hedgeForm = el('hedgeForm');
+    const hedgeKind = el('hedgeKind'), hedgeSide = el('hedgeSide'), hedgeQty = el('hedgeQty');
+    const hedgeEntry = el('hedgeEntry'), hedgeMultiplier = el('hedgeMultiplier');
+    const hedgeDisplay = el('hedgeDisplay');
+    const strategyTypeSelect = el('strategyTypeSelect');
+    const strategyTypeHint = el('strategyTypeHint');
+    const goalInput = el('goalInput');
+    const structureBtn = el('structureBtn');
+    const structureResult = el('structureResult');
+
+    const OPT_MULT = 100; // standard shares-per-contract multiplier; each option leg here is 1 contract
+
+    let payoffChart = null;
+    let currentViewDte = null;
+    let panOffset = 0; // price-space shift of the chart's center away from spot, via click-drag
+    const MAX_HEDGE_POSITIONS = 10;
+    let underlyingPositions = []; // { kind: 'spot'|'futures', side: 'long'|'short', qty, entryPrice, multiplier }
+
+    function setLeg(role, dte, expiry, strike, type, refresh, sideOverride) {
+      const c = findContract(dte, strike, type) || { bid: 0, ask: 0, iv: 0.2 };
+      const mid = (c.bid + c.ask) / 2;
+      // side defaults from the slot (short=sell, long=buy) but can be
+      // overridden -- needed for a strangle, where BOTH legs are sold yet
+      // still need separate slots to coexist (see the 'long' slot's use
+      // below as a second short leg, not a bought one).
+      const side = sideOverride || (role === 'short' ? 'sell' : 'buy');
+      const leg = { dte, expiry, strike, type, iv: c.iv * 100, bid: c.bid, ask: c.ask, mid, side };
+      if (role === 'short') {
+        shortLeg = leg;
+        shortIvSlider.value = leg.iv.toFixed(1);
+      } else {
+        longLeg = leg;
+        longIvSlider.value = leg.iv.toFixed(1);
+      }
+      syncTPlusMax();
+      if (refresh !== false) refreshAll();
+    }
+
+    function populateExpiryStrip() {
+      expiryStrip.innerHTML = '';
+      chainData.expiries.forEach(e => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.innerHTML = `${e.expiry}<div class="dte">${e.dte}d</div>`;
+        btn.dataset.dte = e.dte;
+        btn.addEventListener('click', () => { currentViewDte = e.dte; renderChainTable(); });
+        expiryStrip.appendChild(btn);
+      });
+    }
+
+    function refreshExpiryStripState() {
+      expiryStrip.querySelectorAll('button').forEach(btn => {
+        const dte = Number(btn.dataset.dte);
+        btn.classList.toggle('active', dte === currentViewDte);
+        btn.classList.toggle('has-short', !!shortLeg && shortLeg.dte === dte);
+        btn.classList.toggle('has-long', !!longLeg && longLeg.dte === dte);
+      });
+    }
+
+    function sideCellClass(dte, strike, type) {
+      const leg = allLegs().find(l => l.dte === dte && l.strike === strike && l.type === type);
+      if (!leg) return '';
+      return leg.side === 'sell' ? 'leg-short' : 'leg-long';
+    }
+
+    function allLegs() {
+      return [shortLeg, longLeg, ...extraLegs].filter(Boolean);
+    }
+
+    // The two named slots are driven by the IV Scenario sliders; any extra leg
+    // is modeled at its own market IV.
+    function legIv(leg) {
+      if (leg === shortLeg) return Number(shortIvSlider.value);
+      if (leg === longLeg) return Number(longIvSlider.value);
+      return leg.iv;
+    }
+
+    function clearExtra(i) {
+      extraLegs.splice(i, 1);
+      syncTPlusMax();
+      refreshAll();
+    }
+
+    // Each click ADDS an option leg (any number of them), and clicking a
+    // highlighted cell again removes it. This used to be two fixed slots, where
+    // a third click -- or a second buy -- silently replaced an existing leg, so
+    // a straddle, strangle, condor or butterfly couldn't be built by clicking.
+    // A new leg takes its natural slot (Bid -> short, Ask -> long) if that is
+    // free, then the other slot, then becomes an extra leg.
+    function toggleLeg(dte, expiry, strike, type, side) {
+      const same = l => l.dte === dte && l.strike === strike && l.type === type && l.side === side;
+      if (shortLeg && same(shortLeg)) { clearLeg('short'); return; }
+      if (longLeg && same(longLeg)) { clearLeg('long'); return; }
+      const xi = extraLegs.findIndex(same);
+      if (xi >= 0) { clearExtra(xi); return; }
+
+      const preferred = side === 'sell' ? 'short' : 'long';
+      const other = preferred === 'short' ? 'long' : 'short';
+      const free = role => (role === 'short' ? !shortLeg : !longLeg);
+      const role = free(preferred) ? preferred : (free(other) ? other : null);
+      if (role) { setLeg(role, dte, expiry, strike, type, true, side); return; }
+
+      const c = findContract(dte, strike, type) || { bid: 0, ask: 0, iv: 0.2 };
+      extraLegs.push({ dte, expiry, strike, type, iv: c.iv * 100, bid: c.bid, ask: c.ask, mid: (c.bid + c.ask) / 2, side });
+      syncTPlusMax();
+      refreshAll();
+    }
+
+    function renderChainTable() {
+      const exp = expiryByDte(currentViewDte);
+      chainTableBody.innerHTML = '';
+      refreshExpiryStripState();
+      if (!exp) return;
+      const atmStrike = nearestStrikeInExpiry(exp, spot);
+      exp.strikes.forEach(s => {
+        const call = s.call, put = s.put;
+        const tr = document.createElement('tr');
+        if (s.strike === atmStrike) tr.classList.add('atm-row');
+        const cls = sideCellClass(currentViewDte, s.strike, 'call'), putCls = sideCellClass(currentViewDte, s.strike, 'put');
+        const callIv = call ? (call.iv * 100).toFixed(1) + '%' : '—';
+        const callBid = call ? call.bid.toFixed(2) : '—';
+        const callAsk = call ? call.ask.toFixed(2) : '—';
+        const putBid = put ? put.bid.toFixed(2) : '—';
+        const putAsk = put ? put.ask.toFixed(2) : '—';
+        const putIv = put ? (put.iv * 100).toFixed(1) + '%' : '—';
+        tr.innerHTML =
+          `<td class="${cls}">${callIv}</td>` +
+          `<td data-type="call" data-action="sell" class="side-sell ${cls}">${callBid}</td>` +
+          `<td data-type="call" data-action="buy" class="side-buy ${cls}">${callAsk}</td>` +
+          `<td class="strike-cell">${s.strike.toLocaleString()}</td>` +
+          `<td data-type="put" data-action="sell" class="side-sell ${putCls}">${putBid}</td>` +
+          `<td data-type="put" data-action="buy" class="side-buy ${putCls}">${putAsk}</td>` +
+          `<td class="${putCls}">${putIv}</td>`;
+        tr.addEventListener('click', (ev) => {
+          const cell = ev.target.closest('td');
+          const action = cell && cell.dataset.action;
+          if (!action) return;
+          toggleLeg(currentViewDte, exp.expiry, s.strike, cell.dataset.type, action);
+        });
+        chainTableBody.appendChild(tr);
+      });
+    }
+
+    function priceGrid() {
+      const pct = Number(rangeSlider.value) / 100;
+      const halfWidth = spot * pct;
+      const center = spot + panOffset;
+      const points = [];
+      for (let i = 0; i <= 60; i++) points.push(center - halfWidth + (2 * halfWidth) * (i / 60));
+      return points;
+    }
+
+    function wireChartPan() {
+      const canvas = el('payoffChart');
+      canvas.style.cursor = 'grab';
+      canvas.addEventListener('pointerdown', (ev) => {
+        if (!payoffChart) return;
+        const scale = payoffChart.scales.x;
+        const startClientX = ev.clientX;
+        const startPanOffset = panOffset;
+        const pricePerPixel = (scale.getValueForPixel(100) - scale.getValueForPixel(0)) / 100;
+        canvas.style.cursor = 'grabbing';
+
+        function onMove(moveEv) {
+          const dx = moveEv.clientX - startClientX;
+          panOffset = startPanOffset - dx * pricePerPixel;
+          updateChart();
+        }
+        function onUp() {
+          canvas.style.cursor = 'grab';
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+      canvas.addEventListener('dblclick', () => {
+        panOffset = 0;
+        updateChart();
+      });
+    }
+
+    function wireChartZoom() {
+      const canvas = el('payoffChart');
+      canvas.addEventListener('wheel', (ev) => {
+        if (!payoffChart) return;
+        ev.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = ev.clientX - rect.left;
+        const priceAtCursor = payoffChart.scales.x.getValueForPixel(mouseX);
+
+        const min = Number(rangeSlider.min), max = Number(rangeSlider.max), step = Number(rangeSlider.step) || 1;
+        const oldPct = Number(rangeSlider.value);
+        const dir = ev.deltaY > 0 ? 1 : -1; // scroll down = zoom out, scroll up = zoom in
+        const newPct = Math.min(max, Math.max(min, oldPct + dir * step));
+        if (newPct === oldPct) return;
+
+        // Keep the price under the cursor fixed on screen while zooming,
+        // like a normal chart/map zoom rather than always re-centering on spot.
+        const oldHalfWidth = spot * oldPct / 100;
+        const oldCenter = spot + panOffset;
+        const f = (priceAtCursor - (oldCenter - oldHalfWidth)) / (2 * oldHalfWidth);
+        const newHalfWidth = spot * newPct / 100;
+        const newLeftEdge = priceAtCursor - f * (2 * newHalfWidth);
+        panOffset = (newLeftEdge + newHalfWidth) - spot;
+
+        rangeSlider.value = newPct;
+        rangeValue.textContent = '±' + newPct + '%';
+        updateChart();
+      }, { passive: false });
+    }
+
+    function legValue(leg, type, S, tOffsetDays, ivOverridePct, r, q) {
+      const T = Math.max(leg.dte - tOffsetDays, 0) / 365;
+      const sigma = ivOverridePct / 100;
+      return bsPrice(S, leg.strike, T, sigma, r, q, type);
+    }
+
+    function entryDebit() {
+      return allLegs().reduce((d, l) => d + (l.side === 'sell' ? -l.mid : l.mid), 0);
+    }
+
+    function nearestLegDte() {
+      const dtes = allLegs().map(l => l.dte);
+      return dtes.length ? Math.min(...dtes) : null;
+    }
+
+    function syncTPlusMax() {
+      const refDte = nearestLegDte();
+      tPlusSlider.max = refDte ? Math.max(refDte, 1) : 1;
+      if (Number(tPlusSlider.value) > Number(tPlusSlider.max)) {
+        tPlusSlider.value = tPlusSlider.max;
+        tPlusValue.textContent = tPlusSlider.value + 'd';
+      }
+    }
+
+    function underlyingValue(S) {
+      let v = 0;
+      for (const p of underlyingPositions) {
+        const sign = p.side === 'long' ? 1 : -1;
+        v += sign * p.qty * p.multiplier * (S - p.entryPrice);
+      }
+      return v;
+    }
+
+    function updateChart() {
+      if (!allLegs().length && !underlyingPositions.length) {
+        if (payoffChart) { payoffChart.destroy(); payoffChart = null; }
+        payoffChartWrap.style.display = 'none';
+        statsRow.innerHTML = '';
+        greeksRow.innerHTML = '<span class="muted">Click Bid or Ask in the chain, or add an underlying/futures position, to start modeling.</span>';
+        greeksExplainBox.innerHTML = '';
+        return;
+      }
+      payoffChartWrap.style.display = '';
+
+      const r = Number(rateSlider.value) / 100;
+      const q = Number(divSlider.value) / 100;
+      const shortIv = Number(shortIvSlider.value);
+      const longIv = Number(longIvSlider.value);
+      const tPlus = Number(tPlusSlider.value);
+      const debit = entryDebit();
+      const grid = priceGrid();
+      const refDte = nearestLegDte();
+
+      function curveValue(S, tOffsetDays) {
+        let v = 0;
+        for (const leg of allLegs()) v += (leg.side === 'sell' ? -1 : 1) * OPT_MULT * legValue(leg, leg.type, S, tOffsetDays, legIv(leg), r, q);
+        v -= OPT_MULT * debit;
+        v += underlyingValue(S);
+        return v;
+      }
+
+      const liveCurve = grid.map(S => ({ x: S, y: curveValue(S, tPlus) }));
+
+      const ctx = el('payoffChart').getContext('2d');
+      const datasets = [
+        {
+          label: `Model Trade (T+${tPlus}d)`,
+          data: liveCurve,
+          borderColor: '#ff5a1f',
+          backgroundColor: 'rgba(255,90,31,0.08)',
+          tension: 0.1,
+          fill: true,
+          pointRadius: 0,
+        },
+      ];
+      let expiryCurve = null;
+      if (refDte !== null) {
+        expiryCurve = grid.map(S => ({ x: S, y: curveValue(S, refDte) }));
+        datasets.push({
+          label: `At Expiry (${refDte}d)`,
+          data: expiryCurve,
+          borderColor: '#7d8493',
+          borderDash: [4, 4],
+          fill: false,
+          pointRadius: 0,
+        });
+      }
+      const xMin = grid[0], xMax = grid[grid.length - 1];
+      if (payoffChart) {
+        payoffChart.data.datasets = datasets;
+        payoffChart.options.scales.x.min = xMin;
+        payoffChart.options.scales.x.max = xMax;
+        payoffChart.update('none');
+      } else {
+        payoffChart = new Chart(ctx, {
+          type: 'line',
+          data: { datasets },
+          options: {
+            responsive: true,
+            interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { labels: { color: '#7d8493' } } },
+            scales: {
+              x: { type: 'linear', min: xMin, max: xMax, ticks: { maxTicksLimit: 10, color: '#7d8493' } },
+              y: { ticks: { color: '#7d8493' } },
+            },
+          },
+        });
+      }
+
+      // For stats, use the "at expiry" curve when option legs exist (it's the
+      // terminal outcome that matters); a hedge-only position never decays,
+      // so its own live curve already IS its "at expiry" curve.
+      updateStats((expiryCurve || liveCurve).map(p => p.y), grid, debit);
+      updateGreeks(r, q, shortIv, longIv, tPlus, probabilityOfProfit(curveValue, refDte, shortIv, longIv, r, q));
+      positionMarkers();
+    }
+
+    // Probability the position is profitable AT the nearest leg's expiry,
+    // assuming a lognormal terminal price distribution priced off that
+    // leg's own IV (the vol that actually governs where the underlying can
+    // land by that date) -- not a guarantee, just what current IV implies.
+    // Integrated numerically over the position's real P/L shape (via
+    // curveValue) rather than a closed-form per strategy type, so it works
+    // unchanged for a single put, a two-strike spread, or an undefined-risk
+    // strangle alike. None for a hedge-only position (no option leg -> no
+    // expiry date -> the concept doesn't apply).
+    function probabilityOfProfit(curveValue, refDte, shortIv, longIv, r, q) {
+      if (refDte === null) return null;
+      const T = refDte / 365;
+      if (T <= 0) return null;
+      const refLeg = allLegs().find(l => l.dte === refDte);
+      const iv = refLeg ? legIv(refLeg) : shortIv;
+      const sigma = Math.max(iv / 100, 0.0001);
+      const drift = (r - q - 0.5 * sigma * sigma) * T;
+      const sd = sigma * Math.sqrt(T);
+      const lnS = Math.log(spot);
+
+      const STEPS = 400;
+      let profitProb = 0;
+      for (let i = 0; i < STEPS; i++) {
+        const z0 = -4 + (8 * i) / STEPS;
+        const z1 = -4 + (8 * (i + 1)) / STEPS;
+        const sMid = Math.exp(lnS + drift + ((z0 + z1) / 2) * sd);
+        if (curveValue(sMid, refDte) > 0) {
+          profitProb += normCdf(z1) - normCdf(z0);
+        }
+      }
+      return profitProb;
+    }
+
+    function positionMarkers() {
+      if (!payoffChart) return;
+      const scale = payoffChart.scales.x;
+      const wrapWidth = payoffChartWrap.getBoundingClientRect().width;
+      const clamp = px => Math.max(0, Math.min(wrapWidth, px));
+
+      let shortPx = null, longPx = null;
+      if (shortLeg) {
+        shortPx = clamp(scale.getPixelForValue(shortLeg.strike));
+        shortMarker.style.display = '';
+        shortMarker.style.left = shortPx + 'px';
+        const label = shortLeg.side === 'sell' ? 'Short' : 'Long';
+        shortMarker.classList.toggle('short', shortLeg.side === 'sell');
+        shortMarker.classList.toggle('long', shortLeg.side !== 'sell');
+        shortMarker.innerHTML = `<div>${label} ${shortLeg.type === 'call' ? 'Call' : 'Put'}</div><div>${shortLeg.strike.toLocaleString()}</div>`;
+      } else {
+        shortMarker.style.display = 'none';
+      }
+      if (longLeg) {
+        longPx = clamp(scale.getPixelForValue(longLeg.strike));
+        longMarker.style.display = '';
+        longMarker.style.left = longPx + 'px';
+        const label = longLeg.side === 'sell' ? 'Short' : 'Long';
+        longMarker.classList.toggle('short', longLeg.side === 'sell');
+        longMarker.classList.toggle('long', longLeg.side !== 'sell');
+        longMarker.innerHTML = `<div>${label} ${longLeg.type === 'call' ? 'Call' : 'Put'}</div><div>${longLeg.strike.toLocaleString()}</div>`;
+      } else {
+        longMarker.style.display = 'none';
+      }
+
+      // Same/near strike -> the two pills would sit on top of each other.
+      // Stack them on separate rows instead of letting them overlap.
+      const COLLISION_PX = 80;
+      const overlapping = shortPx !== null && longPx !== null && Math.abs(shortPx - longPx) < COLLISION_PX;
+      shortMarker.style.bottom = '6px';
+      longMarker.style.bottom = overlapping ? '48px' : '6px';
+    }
+
+    function wireMarkerDrag(markerEl, role) {
+      markerEl.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        const canvas = el('payoffChart');
+        function onMove(moveEv) {
+          const rect = canvas.getBoundingClientRect();
+          const px = moveEv.clientX - rect.left;
+          const rawValue = payoffChart.scales.x.getValueForPixel(px);
+          const leg = role === 'short' ? shortLeg : longLeg;
+          const exp = expiryByDte(leg.dte);
+          if (!exp || rawValue == null) return;
+          const snapped = nearestStrikeInExpiry(exp, rawValue);
+          if (snapped !== leg.strike) setLeg(role, leg.dte, leg.expiry, snapped, leg.type, true, leg.side);
+        }
+        function onUp() {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+        }
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    }
+
+    function updateStats(expiryCurve, grid, debit) {
+      const maxProfit = Math.max(...expiryCurve);
+      const maxLoss = Math.min(...expiryCurve);
+      const crossings = [];
+      for (let i = 1; i < expiryCurve.length; i++) {
+        if ((expiryCurve[i - 1] < 0) !== (expiryCurve[i] < 0)) {
+          const x0 = grid[i - 1], x1 = grid[i], y0 = expiryCurve[i - 1], y1 = expiryCurve[i];
+          crossings.push(x0 + (0 - y0) * (x1 - x0) / (y1 - y0));
+        }
+      }
+      const breakeven = crossings.length ? crossings.map(c => c.toFixed(0)).join(' / ') : '—';
+      let extra = '';
+      if (underlyingPositions.length) {
+        const notional = underlyingPositions.reduce((sum, p) => {
+          const sign = p.side === 'long' ? 1 : -1;
+          return sum + sign * p.qty * p.multiplier * p.entryPrice;
+        }, 0);
+        extra = `<div class="stat-card"><div class="stat-label">Underlying Notional (${underlyingPositions.length})</div><div class="stat-value ${notional >= 0 ? 'pos' : 'neg'}">${notional.toFixed(2)}</div></div>`;
+      }
+      statsRow.innerHTML = `
+        <div class="stat-card"><div class="stat-label">Est. Options Debit</div><div class="stat-value">${(debit * OPT_MULT).toFixed(2)}</div></div>
+        <div class="stat-card"><div class="stat-label">Max Profit (modeled)</div><div class="stat-value pos">${maxProfit.toFixed(2)}</div></div>
+        <div class="stat-card"><div class="stat-label">Max Loss (modeled)</div><div class="stat-value neg">${maxLoss.toFixed(2)}</div></div>
+        <div class="stat-card"><div class="stat-label">Breakeven</div><div class="stat-value">${breakeven}</div></div>
+        ${extra}
+      `;
+    }
+
+    // Plain-English read of the CURRENT net Greeks -- not a static glossary,
+    // the numbers and direction of each sentence change with whatever's
+    // actually loaded, so "explain what this means" answers the position on
+    // screen, not options theory in the abstract.
+    function explainGreeks(net, pop) {
+      const money = (v) => `$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+      const lines = [];
+
+      if (pop !== null) {
+        const pct = (pop * 100).toFixed(0);
+        const cls = pop >= 0.5 ? 'pos' : 'neg';
+        lines.push(
+          `<strong>Probability of Profit: <span class="${cls}">${pct}%</span></strong> — the odds this position finishes profitable by its nearest expiry, ` +
+          `assuming the stock's price moves randomly from here based on today's implied volatility (no directional view baked in beyond that). ` +
+          `Not a guarantee -- it's just what current IV implies, and it says nothing about HOW profitable or unprofitable, only whether you clear $0.`
+        );
+      }
+
+      if (Math.abs(net.delta) < 0.5) {
+        lines.push(`<strong>Delta ${net.delta.toFixed(2)}</strong> — directional exposure is close to flat. A $1 move in ${ticker} barely moves this position either way right now.`);
+      } else {
+        // Always phrase the move as "up" and let gain/loss carry the sign --
+        // flipping the direction word too (e.g. "for every $1 down, loses")
+        // reads fine in isolation but describes the OPPOSITE of what a
+        // negative delta actually means, since "loses on the way down" is
+        // backwards for a position that loses on the way UP.
+        const gainLose = net.delta >= 0 ? 'gains' : 'loses';
+        lines.push(
+          `<strong>Delta ${net.delta.toFixed(2)}</strong> — for every $1 ${ticker} moves up, this position ${gainLose} about ${money(net.delta)} (and the reverse on a $1 move down). ` +
+          `It currently behaves like being ${net.delta > 0 ? 'long' : 'short'} roughly ${Math.round(Math.abs(net.delta))} shares of ${ticker}.`
+        );
+      }
+
+      if (Math.abs(net.gamma) < 0.5) {
+        lines.push(`<strong>Gamma ${net.gamma.toFixed(3)}</strong> — low right now, so that Delta above won't shift much on a normal-sized move.`);
+      } else {
+        lines.push(
+          `<strong>Gamma ${net.gamma.toFixed(3)}</strong> — meaningful here, so the Delta above will shift noticeably as ${ticker} moves, especially close to expiry. ` +
+          `Your directional exposure can change quickly, not just your P/L.`
+        );
+      }
+
+      if (Math.abs(net.theta) < 1) {
+        lines.push(`<strong>Theta ${net.theta.toFixed(2)}</strong> — time decay is negligible for this position right now.`);
+      } else if (net.theta > 0) {
+        lines.push(`<strong>Theta ${net.theta.toFixed(2)}</strong> — time is on your side: this position gains about ${money(net.theta)} per day just from time passing, with everything else unchanged.`);
+      } else {
+        lines.push(`<strong>Theta ${net.theta.toFixed(2)}</strong> — this position loses about ${money(net.theta)} per day just from time passing. ${ticker} needs to move your way (or move fast enough) to outrun that daily bleed.`);
+      }
+
+      if (Math.abs(net.vega) < 1) {
+        lines.push(`<strong>Vega ${net.vega.toFixed(2)}</strong> — barely sensitive to implied volatility right now.`);
+      } else if (net.vega > 0) {
+        lines.push(`<strong>Vega ${net.vega.toFixed(2)}</strong> — a rise in implied volatility helps you (about ${money(net.vega)} per 1-point IV move); a volatility crush would hurt.`);
+      } else {
+        lines.push(`<strong>Vega ${net.vega.toFixed(2)}</strong> — a drop in implied volatility helps you (about ${money(net.vega)} per 1-point IV move); a volatility spike would hurt.`);
+      }
+
+      return lines.map((l) => `<p class="muted" style="margin:0.3rem 0; font-size:0.78rem; line-height:1.4;">${l}</p>`).join('');
+    }
+
+    function updateGreeks(r, q, shortIv, longIv, tPlus, pop) {
+      const net = { delta: 0, gamma: 0, theta: 0, vega: 0 };
+      for (const leg of allLegs()) {
+        const T = Math.max(leg.dte - tPlus, 0) / 365;
+        const g = bsGreeks(spot, leg.strike, T, legIv(leg) / 100, r, q, leg.type);
+        const sign = leg.side === 'sell' ? -1 : 1;
+        net.delta += sign * g.delta * OPT_MULT; net.gamma += sign * g.gamma * OPT_MULT;
+        net.theta += sign * g.theta * OPT_MULT; net.vega += sign * g.vega * OPT_MULT;
+      }
+      for (const p of underlyingPositions) {
+        const sign = p.side === 'long' ? 1 : -1;
+        net.delta += sign * p.qty * p.multiplier;
+      }
+      greeksRow.innerHTML = `
+        <span>&Delta; <span class="value">${net.delta.toFixed(2)}</span></span>
+        <span>&Gamma; <span class="value">${net.gamma.toFixed(3)}</span></span>
+        <span>&Theta; <span class="value">${net.theta.toFixed(2)}</span></span>
+        <span>V <span class="value">${net.vega.toFixed(2)}</span></span>
+        ${pop !== null ? `<span>POP <span class="value">${(pop * 100).toFixed(0)}%</span></span>` : ''}
+        <span class="muted" style="font-size:0.7rem;">(net $ per 1pt move; options ×100/contract)</span>
+      `;
+      greeksExplainBox.innerHTML = explainGreeks(net, pop);
+    }
+
+    function clearLeg(role) {
+      if (role === 'short') shortLeg = null; else longLeg = null;
+      syncTPlusMax();
+      refreshAll();
+    }
+
+    const STRATEGY_HINTS = {
+      calendar: 'Same strike, short-dated leg sold against a longer-dated leg bought — profits from time decay if price pins near the strike.',
+      diagonal: 'Different strikes across the two expiries — same idea as a calendar, with an added directional tilt.',
+      vertical: 'Both legs at the same expiry, different strikes — a defined-risk bet on direction, or an income trade if sold for a credit.',
+      covered_call: 'Long the underlying, short a call against it — trades some upside for income and a bit of downside cushion.',
+      cash_secured_put: 'Sell a put alone, with cash set aside to buy the shares if assigned — a way to get paid to wait for a lower entry.',
+      market_maker_strangle: 'Sell a put near the market-maker range\'s low and a call near its high, same expiry — collects the premium the options market is pricing for staying inside that range. Undefined risk if it breaks out either way.',
+      long_straddle: 'Buy a call and a put at the same strike (ATM) and expiry — delta-neutral long vol. Profits from a big move either direction; loses the full debit to time decay if price sits still.',
+      long_strangle: 'Buy an OTM call and an OTM put, same expiry — same long-vol idea as a straddle, cheaper to enter, needs a bigger move to reach breakeven.',
+    };
+
+    function applyStrategyPreset(type) {
+      strategyTypeHint.textContent = STRATEGY_HINTS[type] || '';
+      shortLeg = null;
+      longLeg = null;
+      underlyingPositions = []; extraLegs = [];
+
+      const se = nearestExpiry((SHORT_RANGE[0] + SHORT_RANGE[1]) / 2);
+      const shortAtmStrike = nearestStrikeInExpiry(se, spot);
+
+      if (type === 'diagonal') {
+        const le = nearestExpiry((LONG_RANGE[0] + LONG_RANGE[1]) / 2);
+        const longStrike = nearestStrikeInExpiry(le, spot * 1.02);
+        setLeg('short', se.dte, se.expiry, shortAtmStrike, 'call', false);
+        setLeg('long', le.dte, le.expiry, longStrike, 'call', false);
+      } else if (type === 'vertical') {
+        const shortStrike = nearestStrikeInExpiry(se, spot * 0.99);
+        const longStrike = nearestStrikeInExpiry(se, spot * 0.96);
+        setLeg('short', se.dte, se.expiry, shortStrike, 'put', false);
+        setLeg('long', se.dte, se.expiry, longStrike, 'put', false);
+      } else if (type === 'covered_call') {
+        const callStrike = nearestStrikeInExpiry(se, spot * 1.03);
+        setLeg('short', se.dte, se.expiry, callStrike, 'call', false);
+        underlyingPositions.push({ kind: 'spot', side: 'long', qty: 100, entryPrice: spot, multiplier: 1 });
+      } else if (type === 'cash_secured_put') {
+        const putStrike = nearestStrikeInExpiry(se, spot * 0.97);
+        setLeg('short', se.dte, se.expiry, putStrike, 'put', false);
+      } else if (type === 'market_maker_strangle') {
+        const mm = mmRanges.find(r => r.dte === se.dte) || mmRanges.reduce((best, r) => (!best || Math.abs(r.dte - se.dte) < Math.abs(best.dte - se.dte)) ? r : best, null);
+        const putStrike = nearestStrikeInExpiry(se, mm ? mm.low : spot * 0.97);
+        const callStrike = nearestStrikeInExpiry(se, mm ? mm.high : spot * 1.03);
+        setLeg('short', se.dte, se.expiry, putStrike, 'put', false, 'sell');
+        setLeg('long', se.dte, se.expiry, callStrike, 'call', false, 'sell');
+      } else if (type === 'long_straddle') {
+        setLeg('short', se.dte, se.expiry, shortAtmStrike, 'put', false, 'buy');
+        setLeg('long', se.dte, se.expiry, shortAtmStrike, 'call', false, 'buy');
+      } else if (type === 'long_strangle') {
+        const putStrike = nearestStrikeInExpiry(se, spot * 0.95);
+        const callStrike = nearestStrikeInExpiry(se, spot * 1.05);
+        setLeg('short', se.dte, se.expiry, putStrike, 'put', false, 'buy');
+        setLeg('long', se.dte, se.expiry, callStrike, 'call', false, 'buy');
+      } else { // calendar (default)
+        const le = nearestExpiry((LONG_RANGE[0] + LONG_RANGE[1]) / 2);
+        setLeg('short', se.dte, se.expiry, shortAtmStrike, 'call', false);
+        setLeg('long', le.dte, le.expiry, shortAtmStrike, 'call', false);
+      }
+
+      currentViewDte = se.dte;
+      refreshAll();
+    }
+
+    function clearHedge(index) {
+      underlyingPositions.splice(index, 1);
+      refreshAll();
+    }
+
+    function renderHedgeDisplay() {
+      if (!underlyingPositions.length) {
+        hedgeDisplay.innerHTML = '<p class="empty">No underlying/futures positions added.</p>';
+        return;
+      }
+      hedgeDisplay.innerHTML = underlyingPositions.map((p, i) => {
+        const label = p.kind === 'futures' ? 'Futures' : 'Shares';
+        return `
+          <span class="modeling-pill hedge">
+            ${p.side === 'long' ? 'Long' : 'Short'} ${p.qty} ${label} @ ${p.entryPrice.toFixed(2)} (×${p.multiplier})
+            <button type="button" data-i="${i}" title="Remove">×</button>
+          </span>
+        `;
+      }).join('');
+      hedgeDisplay.querySelectorAll('button[data-i]').forEach(btn => {
+        btn.addEventListener('click', () => clearHedge(Number(btn.dataset.i)));
+      });
+      if (underlyingPositions.length >= MAX_HEDGE_POSITIONS) {
+        hedgeDisplay.innerHTML += `<p class="muted">Max ${MAX_HEDGE_POSITIONS} underlying/futures positions reached.</p>`;
+      }
+    }
+
+    function renderModelingStrip() {
+      const pills = [];
+      if (shortLeg) pills.push([shortLeg.side === 'sell' ? 'short' : 'long', `${shortLeg.side === 'sell' ? 'Short' : 'Long'} ${shortLeg.strike.toLocaleString()} ${shortLeg.type === 'call' ? 'Call' : 'Put'} · ${shortLeg.expiry} (${shortLeg.dte}d)`, () => clearLeg('short')]);
+      if (longLeg) pills.push([longLeg.side === 'sell' ? 'short' : 'long', `${longLeg.side === 'sell' ? 'Short' : 'Long'} ${longLeg.strike.toLocaleString()} ${longLeg.type === 'call' ? 'Call' : 'Put'} · ${longLeg.expiry} (${longLeg.dte}d)`, () => clearLeg('long')]);
+      extraLegs.forEach((l, i) => pills.push([l.side === 'sell' ? 'short' : 'long', `${l.side === 'sell' ? 'Short' : 'Long'} ${l.strike.toLocaleString()} ${l.type === 'call' ? 'Call' : 'Put'} · ${l.expiry} (${l.dte}d)`, () => clearExtra(i)]));
+      underlyingPositions.forEach((p, i) => {
+        const label = p.kind === 'futures' ? 'Futures' : 'Shares';
+        pills.push(['hedge', `${p.side === 'long' ? 'Long' : 'Short'} ${p.qty} ${label} @ ${p.entryPrice.toFixed(2)}`, () => clearHedge(i)]);
+      });
+      if (!pills.length) {
+        modelingStrip.innerHTML = '<span class="muted">Nothing modeled yet — click Bid (sell) or Ask (buy) in the chain, or add an underlying/futures position.</span>';
+        return;
+      }
+      modelingStrip.innerHTML = pills.map(([cls, text], i) => `
+        <span class="modeling-pill ${cls}">
+          ${text}
+          <button type="button" data-i="${i}" title="Remove">×</button>
+        </span>
+      `).join('');
+      modelingStrip.querySelectorAll('button').forEach((btn, i) => {
+        btn.addEventListener('click', pills[i][2]);
+      });
+    }
+
+    function renderLegsTable() {
+      legsTableBody.innerHTML = '';
+      const rows = [['short', shortLeg], ['long', longLeg], ...extraLegs.map((l, i) => ['x' + i, l])];
+      if (!allLegs().length) {
+        legsTableBody.innerHTML = '<tr><td colspan="9" class="empty">No legs selected yet — click Bid or Ask in the chain above.</td></tr>';
+        return;
+      }
+      rows.forEach(([role, leg]) => {
+        if (!leg) return;
+        const side = leg.side;
+        const label = side === 'sell' ? 'Short' : 'Long';
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${label}</td><td>${leg.strike.toLocaleString()}</td><td>${leg.expiry}</td><td>${leg.dte}d</td>` +
+          `<td class="side-${side}">${side === 'buy' ? 'Buy' : 'Sell'}</td><td>${leg.type}</td><td>${leg.mid.toFixed(2)}</td>` +
+          `<td><a href="${logLegUrl(leg, side)}"><button type="button" style="font-size:0.65rem;padding:0.3rem 0.6rem;">Log to Trades</button></a></td>` +
+          `<td><button type="button" class="remove-leg-btn" data-role="${role}">Remove</button></td>`;
+        tr.querySelector('.remove-leg-btn').addEventListener('click', () => (role.startsWith('x') ? clearExtra(Number(role.slice(1))) : clearLeg(role)));
+        legsTableBody.appendChild(tr);
+      });
+    }
+
+    function occSymbol(dte, expiry, strike, type) {
+      const [y, m, d] = expiry.split('-');
+      const cp = type === 'call' ? 'C' : 'P';
+      const strikeStr = String(Math.round(strike * 1000)).padStart(8, '0');
+      return `${ticker}${y.slice(2)}${m}${d}${cp}${strikeStr}`;
+    }
+
+    function logLegUrl(leg, side) {
+      const symbol = occSymbol(leg.dte, leg.expiry, leg.strike, leg.type);
+      const legs = allLegs();
+      const tag = l => `${l.strike}${l.type === 'call' ? 'C' : 'P'}`;
+      const thisTag = tag(leg);
+      const strategyLabel = STRATEGY_LABELS[strategyTypeSelect.value] || 'Spread';
+      const group = legs.length > 1
+        ? `${ticker} ${strategyLabel} ${legs.map(tag).join('/')} ${legs.map(l => l.expiry).join('/')}`
+        : `${ticker} ${side === 'buy' ? 'Long' : 'Short'} ${thisTag} ${leg.expiry}`;
+      const params = new URLSearchParams({
+        asset_class: 'option',
+        symbol,
+        side: side === 'buy' ? 'long' : 'short',
+        quantity: '1',
+        entry_date: new Date().toISOString().slice(0, 10),
+        entry_price: leg.mid.toFixed(2),
+        strategy_group: group,
+      });
+      return `/trades/new?${params.toString()}`;
+    }
+
+    function refreshAll() {
+      renderChainTable();
+      renderModelingStrip();
+      renderLegsTable();
+      renderHedgeDisplay();
+      updateChart();
+    }
+
+    // -- Event wiring -----------------------------------------------------
+    wireMarkerDrag(shortMarker, 'short');
+    wireMarkerDrag(longMarker, 'long');
+    wireChartPan();
+    wireChartZoom();
+    el('findBestBtn').addEventListener('click', renderRecommendations);
+    // structureBtn/goalInput/structureResult don't exist in the DOM for
+    // crypto tickers (the goal -> strategy auto-structuring feature stays
+    // equity-only -- see the template's is_crypto guard around that box).
+    if (structureBtn) structureBtn.addEventListener('click', async () => {
+      const goal = goalInput.value.trim();
+      if (!goal) {
+        structureResult.innerHTML = '<p class="empty">Describe what you\'re trying to achieve first.</p>';
+        return;
+      }
+      structureBtn.disabled = true;
+      structureBtn.textContent = 'Thinking...';
+      structureResult.innerHTML = '';
+      try {
+        const resp = await fetch('/spx-calendar/structure', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ ticker, goal }),
+        });
+        const data = await resp.json();
+        if (!resp.ok || data.error) {
+          structureResult.innerHTML = `<p class="empty">${data.error || 'Something went wrong.'}</p>`;
+          return;
+        }
+        if (!data.strategy_type) {
+          structureResult.innerHTML = `<p class="muted">${data.reasoning || "None of the six strategies here fit that goal well."}</p>`;
+          return;
+        }
+        strategyTypeSelect.value = data.strategy_type;
+        strategyTypeHint.textContent = STRATEGY_HINTS[data.strategy_type] || '';
+        const candidates = STRATEGY_FINDERS[data.strategy_type]();
+        structureResult.innerHTML = `<p class="muted"><strong>${STRATEGY_LABELS[data.strategy_type]}</strong> — ${data.reasoning}</p>`;
+        if (candidates.length) {
+          candidates[0].load();
+          refreshAll();
+          el('payoffChartWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          structureResult.innerHTML += '<p class="empty">No liquid candidates found for this strategy right now -- try Find Best Setup below once the chain refreshes, or rephrase your goal.</p>';
+        }
+      } catch (e) {
+        structureResult.innerHTML = `<p class="empty">Something went wrong: ${e}</p>`;
+      } finally {
+        structureBtn.disabled = false;
+        structureBtn.textContent = 'Structure This';
+      }
+    });
+    window.addEventListener('resize', () => { if (payoffChart) positionMarkers(); });
+    [tPlusSlider, rangeSlider, rateSlider, divSlider, shortIvSlider, longIvSlider].forEach(s => {
+      s.addEventListener('input', () => {
+        tPlusValue.textContent = tPlusSlider.value + 'd';
+        rangeValue.textContent = '±' + rangeSlider.value + '%';
+        rateValue.textContent = Number(rateSlider.value).toFixed(2) + '%';
+        divValue.textContent = Number(divSlider.value).toFixed(2) + '%';
+        shortIvValue.textContent = Number(shortIvSlider.value).toFixed(1) + '%';
+        longIvValue.textContent = Number(longIvSlider.value).toFixed(1) + '%';
+        updateChart();
+      });
+    });
+    resetIvBtn.addEventListener('click', () => {
+      if (shortLeg) shortIvSlider.value = shortLeg.iv.toFixed(1);
+      if (longLeg) longIvSlider.value = longLeg.iv.toFixed(1);
+      shortIvValue.textContent = Number(shortIvSlider.value).toFixed(1) + '%';
+      longIvValue.textContent = Number(longIvSlider.value).toFixed(1) + '%';
+      updateChart();
+    });
+    hedgeForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (underlyingPositions.length >= MAX_HEDGE_POSITIONS) return;
+      const qty = Number(hedgeQty.value);
+      const entryPrice = Number(hedgeEntry.value);
+      const multiplier = Number(hedgeMultiplier.value);
+      if (!qty || !entryPrice || !multiplier) return;
+      underlyingPositions.push({ kind: hedgeKind.value, side: hedgeSide.value, qty, entryPrice, multiplier });
+      refreshAll();
+    });
+
+    // -- Init ---------------------------------------------------------------
+    const se = nearestExpiry(initialShortTarget);
+    const le = nearestExpiry(initialLongTarget);
+    populateExpiryStrip();
+    currentViewDte = se.dte;
+    setLeg('short', se.dte, se.expiry, nearestStrikeInExpiry(se, initialStrikeTarget), 'call', false);
+    setLeg('long', le.dte, le.expiry, nearestStrikeInExpiry(le, initialStrikeTarget), 'call', false);
+    hedgeEntry.value = spot.toFixed(2);
+    tPlusValue.textContent = '0d';
+    rangeValue.textContent = '±8%';
+    rateValue.textContent = '4.25%';
+    divValue.textContent = '1.30%';
+    shortIvValue.textContent = Number(shortIvSlider.value).toFixed(1) + '%';
+    longIvValue.textContent = Number(longIvSlider.value).toFixed(1) + '%';
+    strategyTypeSelect.value = 'calendar';
+    strategyTypeHint.textContent = STRATEGY_HINTS.calendar;
+    strategyTypeSelect.addEventListener('change', () => applyStrategyPreset(strategyTypeSelect.value));
+    refreshAll();
+  })();
+</script>
+
+{% endif %}
+
+{% endblock %}

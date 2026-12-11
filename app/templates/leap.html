@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}LEAP + Call Income{% endblock %}
+{% block content %}
+
+<style>
+  .rsi-bar { position: relative; width: 170px; height: 10px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 2px; }
+  .rsi-band { position: absolute; top: 0; bottom: 0; background: rgba(46, 224, 138, 0.22); }
+  .rsi-dot { position: absolute; top: -3px; width: 4px; height: 14px; margin-left: -2px; background: var(--text); border-radius: 1px; }
+  .rsi-dot.in { background: var(--pos); }
+  .struct-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .struct-grid table td:first-child { color: var(--muted); }
+  .struct-box { border: 1px solid var(--border); border-radius: 4px; padding: 0.75rem 1rem; background: var(--surface); }
+  @media (max-width: 800px) { .struct-grid { grid-template-columns: 1fr; } }
+</style>
+
+<div class="section-header">
+  <h2>LEAP + Call Income</h2>
+  <div style="display:flex; gap:0.5rem;">
+    <a href="/leap?refresh=1"><button type="button">Refresh</button></a>
+    <form method="post" action="/leap/scan"><button type="submit">Send alerts now</button></form>
+  </div>
+</div>
+
+<p class="muted">
+  Pick a mega cap, wait for its <strong>weekly RSI</strong> to sit between {{ rsi_low|round|int }} and {{ rsi_high|round|int }},
+  buy a LEAP {{ leap_min_dte }}+ days out (this page picks the one nearest a {{ leap_delta }} delta), then sell a
+  {{ (short_delta * 100)|round|int }}-delta call about {{ short_dte }} days out against it. The goal is roughly
+  ${{ target|money(0) }}/month of premium. Stopping the short calls when the stock starts running is your call; nothing
+  here automates it. A daily check after the close sends one alert per ticker per week while it stays in the band.
+</p>
+
+{% if alerted %}
+<p class="muted" style="color: var(--pos)">{% if alerted == 'none' %}Alert check done. Nothing new to send (already alerted this week, or nothing in the band).{% else %}Alert sent for {{ alerted }}.{% endif %}</p>
+{% endif %}
+
+<div class="section">
+  <form method="get" action="/leap" class="inline-form">
+    <label>Look up any ticker
+      <input type="text" name="ticker" value="{{ selected }}" placeholder="e.g. COST" style="width:110px; text-transform:uppercase;">
+    </label>
+    <button type="submit">Analyze</button>
+    {% if selected %}<a href="/leap" class="muted">clear</a>{% endif %}
+  </form>
+</div>
+
+<div class="section">
+  <h3>Watchlist: weekly RSI</h3>
+  <table>
+    <thead>
+      <tr><th>Ticker</th><th>Price</th><th>Weekly RSI</th><th>0 &mdash; 100 (green = {{ rsi_low|round|int }}&ndash;{{ rsi_high|round|int }} band)</th><th>Last week</th><th>Status</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><strong>{{ r.ticker }}</strong></td>
+        {% if r.error %}
+        <td colspan="5" class="neg">{{ r.error }}</td>
+        {% else %}
+        <td>{{ r.price|money }}</td>
+        <td class="{{ 'pos' if r.in_band else '' }}"><strong>{{ '%.1f'|format(r.rsi) }}</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI {{ '%.1f'|format(r.rsi) }}">
+            <div class="rsi-band" style="left: {{ rsi_low }}%; width: {{ rsi_high - rsi_low }}%;"></div>
+            <div class="rsi-dot {{ 'in' if r.in_band else '' }}" style="left: {{ r.rsi }}%;"></div>
+          </div>
+        </td>
+        <td class="muted">{{ '%.1f'|format(r.prev_rsi) if r.prev_rsi is not none else '—' }}</td>
+        <td class="{{ 'pos' if r.in_band else 'muted' }}">{{ r.status }}</td>
+        <td><a href="/leap?ticker={{ r.ticker }}">structure</a></td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted" style="margin-top:0.5rem;">Wilder's 14-period RSI on weekly closes, including the week in progress, so it can move until Friday's close. Bars: {{ rows|selectattr('source', 'defined')|map(attribute='source')|unique|join(', ') or 'n/a' }}. Edit the list with LEAP_WATCHLIST in .env.</p>
+</div>
+
+{% if structures %}
+  {% for t, s in structures.items() %}
+  <div class="section">
+    <h3>{{ t }}{% if s.spot %} <span class="muted">spot {{ s.spot|money }}</span>{% endif %}</h3>
+    {% if s.error %}
+      <p class="empty">Couldn't build the structure: {{ s.error }}</p>
+    {% else %}
+    <div class="struct-grid">
+      <div class="struct-box">
+        <h4 style="margin-top:0;">Buy the LEAP</h4>
+        <table>
+          <tr><td>Contract</td><td><strong>{{ s.leap.expiry }} &nbsp;{{ '%g'|format(s.leap.strike) }} call</strong> ({{ s.leap.dte }} days out)</td></tr>
+          <tr><td>Delta</td><td>{{ '%.2f'|format(s.leap.delta) }}</td></tr>
+          <tr><td>Bid / ask</td><td>{{ '%.2f'|format(s.leap.bid) }} / {{ '%.2f'|format(s.leap.ask) }} (mid {{ '%.2f'|format(s.leap.mid) }})</td></tr>
+          <tr><td>Cost, 1 contract</td><td><strong>${{ s.leap.cost|money(0) }}</strong></td></tr>
+          <tr><td>Time value in the price</td><td>{{ '%.2f'|format(s.leap.extrinsic) }} a share ({{ '%.0f'|format(s.leap.extrinsic_pct) }}% of the price)</td></tr>
+          <tr><td>Decay per month</td><td>about ${{ s.leap.theta_month|money(0) }}</td></tr>
+          <tr><td>Implied vol</td><td>{{ '%.0f'|format(s.leap.iv) }}%</td></tr>
+        </table>
+      </div>
+      <div class="struct-box">
+        <h4 style="margin-top:0;">Sell the call against it</h4>
+        <table>
+          <tr><td>Contract</td><td><strong>{{ s.short.expiry }} &nbsp;{{ '%g'|format(s.short.strike) }} call</strong> ({{ s.short.dte }} days out)</td></tr>
+          <tr><td>Delta</td><td>{{ '%.2f'|format(s.short.delta) }}</td></tr>
+          <tr><td>Bid / ask</td><td>{{ '%.2f'|format(s.short.bid) }} / {{ '%.2f'|format(s.short.ask) }} (mid {{ '%.2f'|format(s.short.mid) }})</td></tr>
+          <tr><td>Premium, 1 contract</td><td><strong class="pos">${{ s.short.credit|money(0) }}</strong> at the mid, ${{ s.short.credit_bid|money(0) }} at the bid</td></tr>
+          <tr><td>Implied vol</td><td>{{ '%.0f'|format(s.short.iv) }}%</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="card-row" style="margin-top:1rem;">
+      <div class="stat-card" title="Premium from the short call compared with the LEAP's monthly time decay (its theta x 30 days).">
+        <div class="stat-label">Premium vs the LEAP's decay</div>
+        <div class="stat-value {{ 'pos' if s.metrics.covers_decay else 'neg' }}">{{ '%.1f'|format(s.metrics.premium_vs_decay) if s.metrics.premium_vs_decay else '—' }}x</div>
+        <div class="muted">{{ 'covers the decay' if s.metrics.covers_decay else 'does NOT cover the decay' }}</div>
+      </div>
+      <div class="stat-card" title="The LEAP's purchase price divided by one month of this premium. The LEAP only costs nothing once premium collected adds up to what you paid for it.">
+        <div class="stat-label">Months of premium to repay the LEAP</div>
+        <div class="stat-value">{{ '%.0f'|format(s.metrics.months_to_pay_for_leap) if s.metrics.months_to_pay_for_leap else '—' }}</div>
+      </div>
+      <div class="stat-card" title="Net cash out on day one: LEAP cost minus the premium from the first call.">
+        <div class="stat-label">Net debit, first month</div>
+        <div class="stat-value">${{ s.metrics.net_debit|money(0) }}</div>
+      </div>
+      <div class="stat-card" title="How many LEAP + call pairs it takes to collect the monthly target, and the LEAP money tied up.">
+        <div class="stat-label">${{ target|money(0) }}/month needs</div>
+        <div class="stat-value">{{ s.metrics.pairs_for_target or '—' }} pair{{ 's' if s.metrics.pairs_for_target and s.metrics.pairs_for_target > 1 else '' }}</div>
+        <div class="muted">${{ s.metrics.capital_for_target|money(0) if s.metrics.capital_for_target else '—' }} of LEAPs</div>
+      </div>
+    </div>
+
+    {% for n in s.notes %}<p class="muted" style="color: var(--warn);">{{ n }}</p>{% endfor %}
+    <p class="muted">
+      Premium offsets the LEAP's time decay, not the money you paid for it: the LEAP is only "free" after the premium
+      collected adds up to its cost (the months figure above), and it still loses value if the stock falls. While a call is
+      open, the upside above its strike is capped. Chain data: {{ 'Moomoo (OpenD)' if s.chain_source == 'moomoo' else "CBOE's delayed quotes" }}{% if s.source_timestamp %} ({{ s.source_timestamp }}){% endif %}.
+      <a href="/spx-calendar?ticker={{ t }}">Model it in the Strategy Builder</a> &middot; <a href="/stock/US.{{ t }}">{{ t }} page</a>
+    </p>
+    {% endif %}
+  </div>
+  {% endfor %}
+{% elif not selected %}
+  <p class="empty">Nothing in the {{ rsi_low|round|int }}&ndash;{{ rsi_high|round|int }} band right now. Use the box above to look at any ticker's structure anyway.</p>
+{% endif %}
+
+{% endblock %}

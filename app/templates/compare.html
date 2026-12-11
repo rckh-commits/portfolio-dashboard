@@ -1,0 +1,285 @@
+{% extends "base.html" %}
+{% block title %}Compare{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Compare Tickers</h2>
+</div>
+
+<div class="ticker-bar">
+  <form method="get" action="/compare" class="inline-form" style="margin-top:0;">
+    <input type="text" name="a" value="{{ a }}" placeholder="Ticker A (e.g. AAPL)" style="text-transform:uppercase;" maxlength="10">
+    <span class="muted">vs</span>
+    <input type="text" name="b" value="{{ b }}" placeholder="Ticker B (e.g. MSFT)" style="text-transform:uppercase;" maxlength="10">
+    <button type="submit">Compare</button>
+  </form>
+</div>
+
+{% macro filing_analysis_block(side, a, b) %}
+  <div class="section-header" style="margin-bottom:0.4rem;">
+    <h4 style="margin:0;">{{ side.bare_ticker }}</h4>
+    <form method="post" action="/compare/analyze" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Analyzing...';">
+      <input type="hidden" name="symbol" value="{{ side.symbol }}">
+      <input type="hidden" name="a" value="{{ a }}">
+      <input type="hidden" name="b" value="{{ b }}">
+      <button type="submit" style="font-size:0.7rem; padding:0.3rem 0.6rem;">{{ "Re-analyze" if side.analysis else "Analyze" }}</button>
+    </form>
+  </div>
+  {% if side.analysis %}
+  <p class="muted" style="font-size:0.72rem;">Generated {{ side.analysis.generated_at }}</p>
+  <div class="ai-analysis" style="font-size:0.85rem;">{{ side.analysis.content }}</div>
+  {% else %}
+  <p class="empty">No analysis yet for {{ side.bare_ticker }}.</p>
+  {% endif %}
+{% endmacro %}
+
+{% macro earnings_analysis_block(side, a, b) %}
+  <div class="section-header" style="margin-bottom:0.4rem;">
+    <h4 style="margin:0;">{{ side.bare_ticker }}</h4>
+    <form method="post" action="/compare/analyze-earnings-call" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Analyzing...';">
+      <input type="hidden" name="symbol" value="{{ side.symbol }}">
+      <input type="hidden" name="a" value="{{ a }}">
+      <input type="hidden" name="b" value="{{ b }}">
+      <button type="submit" style="font-size:0.7rem; padding:0.3rem 0.6rem;">{{ "Re-analyze" if side.earnings_analysis else "Analyze" }}</button>
+    </form>
+  </div>
+  {% if side.earnings_analysis %}
+  <p class="muted" style="font-size:0.72rem;">Generated {{ side.earnings_analysis.generated_at }}</p>
+  <div class="ai-analysis" style="font-size:0.85rem;">{{ side.earnings_analysis.content }}</div>
+  {% else %}
+  <p class="empty">No analysis yet for {{ side.bare_ticker }}.</p>
+  {% endif %}
+{% endmacro %}
+
+{% if not side_a or not side_b %}
+<p class="empty">Enter two tickers above to compare them side by side.</p>
+{% else %}
+
+<div class="card-row">
+  <div class="stat-card">
+    <div class="stat-label"><a href="/stock/{{ side_a.symbol }}">{{ side_a.bare_ticker }}</a></div>
+    <div class="stat-value">{{ side_a.price|money if side_a.price is not none else "—" }}</div>
+    <div class="muted" style="font-size:0.75rem;">{{ side_a.data.basicinfo.name if side_a.data.basicinfo else '' }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label"><a href="/stock/{{ side_b.symbol }}">{{ side_b.bare_ticker }}</a></div>
+    <div class="stat-value">{{ side_b.price|money if side_b.price is not none else "—" }}</div>
+    <div class="muted" style="font-size:0.75rem;">{{ side_b.data.basicinfo.name if side_b.data.basicinfo else '' }}</div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>Analyst Ratios &amp; Forward Guidance</h3>
+  <table>
+    <thead><tr><th>Metric</th><th>{{ side_a.bare_ticker }}</th><th>{{ side_b.bare_ticker }}</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>P/E (trailing / forward / pctile)</td>
+        <td>{{ side_a.data.analyst.pe.current|money if side_a.data.analyst.pe and side_a.data.analyst.pe.current is not none else "—" }}{% if side_a.data.analyst.pe and side_a.data.analyst.pe.forward is not none %} / {{ side_a.data.analyst.pe.forward|money }}{% endif %}{% if side_a.data.analyst.pe and side_a.data.analyst.pe.percentile is not none %} / {{ side_a.data.analyst.pe.percentile|money(0) }}th{% endif %}</td>
+        <td>{{ side_b.data.analyst.pe.current|money if side_b.data.analyst.pe and side_b.data.analyst.pe.current is not none else "—" }}{% if side_b.data.analyst.pe and side_b.data.analyst.pe.forward is not none %} / {{ side_b.data.analyst.pe.forward|money }}{% endif %}{% if side_b.data.analyst.pe and side_b.data.analyst.pe.percentile is not none %} / {{ side_b.data.analyst.pe.percentile|money(0) }}th{% endif %}</td>
+      </tr>
+      <tr>
+        <td>P/B (trailing / pctile)</td>
+        <td>{{ side_a.data.analyst.pb.current|money if side_a.data.analyst.pb and side_a.data.analyst.pb.current is not none else "—" }}{% if side_a.data.analyst.pb and side_a.data.analyst.pb.percentile is not none %} / {{ side_a.data.analyst.pb.percentile|money(0) }}th{% endif %}</td>
+        <td>{{ side_b.data.analyst.pb.current|money if side_b.data.analyst.pb and side_b.data.analyst.pb.current is not none else "—" }}{% if side_b.data.analyst.pb and side_b.data.analyst.pb.percentile is not none %} / {{ side_b.data.analyst.pb.percentile|money(0) }}th{% endif %}</td>
+      </tr>
+      <tr>
+        <td>P/S (trailing / forward / pctile)</td>
+        <td>{{ side_a.data.analyst.ps.current|money if side_a.data.analyst.ps and side_a.data.analyst.ps.current is not none else "—" }}{% if side_a.data.analyst.ps and side_a.data.analyst.ps.forward is not none %} / {{ side_a.data.analyst.ps.forward|money }}{% endif %}{% if side_a.data.analyst.ps and side_a.data.analyst.ps.percentile is not none %} / {{ side_a.data.analyst.ps.percentile|money(0) }}th{% endif %}</td>
+        <td>{{ side_b.data.analyst.ps.current|money if side_b.data.analyst.ps and side_b.data.analyst.ps.current is not none else "—" }}{% if side_b.data.analyst.ps and side_b.data.analyst.ps.forward is not none %} / {{ side_b.data.analyst.ps.forward|money }}{% endif %}{% if side_b.data.analyst.ps and side_b.data.analyst.ps.percentile is not none %} / {{ side_b.data.analyst.ps.percentile|money(0) }}th{% endif %}</td>
+      </tr>
+      <tr>
+        <td>PEG (vs 3y NI CAGR)</td>
+        <td>{{ side_a.peg.value|money if side_a.peg else "—" }}</td>
+        <td>{{ side_b.peg.value|money if side_b.peg else "—" }}</td>
+      </tr>
+      <tr>
+        <td>Analyst Rating</td>
+        <td>{{ side_a.data.analyst.consensus.rating if side_a.data.analyst.consensus else "—" }}{% if side_a.data.analyst.consensus %} ({{ side_a.data.analyst.consensus.total }}){% endif %}</td>
+        <td>{{ side_b.data.analyst.consensus.rating if side_b.data.analyst.consensus else "—" }}{% if side_b.data.analyst.consensus %} ({{ side_b.data.analyst.consensus.total }}){% endif %}</td>
+      </tr>
+      <tr>
+        <td>Buy / Hold / Sell</td>
+        <td>{% if side_a.data.analyst.consensus %}{{ side_a.data.analyst.consensus.buy|money(0) }}% / {{ side_a.data.analyst.consensus.hold|money(0) }}% / {{ side_a.data.analyst.consensus.sell|money(0) }}%{% else %}—{% endif %}</td>
+        <td>{% if side_b.data.analyst.consensus %}{{ side_b.data.analyst.consensus.buy|money(0) }}% / {{ side_b.data.analyst.consensus.hold|money(0) }}% / {{ side_b.data.analyst.consensus.sell|money(0) }}%{% else %}—{% endif %}</td>
+      </tr>
+      <tr>
+        <td>Price Target (avg, range)</td>
+        <td>
+          {% if side_a.data.analyst.consensus %}{{ side_a.data.analyst.consensus.average|money }} ({{ side_a.data.analyst.consensus.lowest|money }}&ndash;{{ side_a.data.analyst.consensus.highest|money }}){% if side_a.price %}, {{ (((side_a.data.analyst.consensus.average - side_a.price) / side_a.price))|pct(1) }} {{ "upside" if side_a.data.analyst.consensus.average >= side_a.price else "downside" }}{% endif %}{% else %}—{% endif %}
+        </td>
+        <td>
+          {% if side_b.data.analyst.consensus %}{{ side_b.data.analyst.consensus.average|money }} ({{ side_b.data.analyst.consensus.lowest|money }}&ndash;{{ side_b.data.analyst.consensus.highest|money }}){% if side_b.price %}, {{ (((side_b.data.analyst.consensus.average - side_b.price) / side_b.price))|pct(1) }} {{ "upside" if side_b.data.analyst.consensus.average >= side_b.price else "downside" }}{% endif %}{% else %}—{% endif %}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="muted" style="font-size:0.7rem; margin-top:0.4rem;">PEG uses trailing P/E over trailing 3-year net income growth, not a forward-over-forward PEG (Moomoo has no forward growth-rate estimate to pair with its forward P/E). Percentiles are each stock's own valuation vs its own historical range.</p>
+</div>
+
+<div class="section">
+  <h3>AI Filing Analysis</h3>
+  <div class="two-col">
+    <div>{{ filing_analysis_block(side_a, a, b) }}</div>
+    <div>{{ filing_analysis_block(side_b, a, b) }}</div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>Forensic Earnings Call Analysis</h3>
+  <div class="two-col">
+    <div>{{ earnings_analysis_block(side_a, a, b) }}</div>
+    <div>{{ earnings_analysis_block(side_b, a, b) }}</div>
+  </div>
+</div>
+
+{% if side_a.closes and side_b.closes %}
+<div class="section">
+  <h3>Relative Performance (6 months, both normalized to 100 at the start)</h3>
+  <canvas id="perfChart" height="220"></canvas>
+</div>
+{% endif %}
+
+<div class="section">
+  <h3>Volatility</h3>
+  {% if side_a.vol_stats or side_b.vol_stats %}
+  <table>
+    <thead><tr><th>Metric</th><th>{{ side_a.bare_ticker }}</th><th>{{ side_b.bare_ticker }}</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Implied Vol{% if side_a.vol_stats and side_a.vol_stats.is_proxy %} <span class="muted">(A via {{ side_a.vol_stats.source_ticker }})</span>{% endif %}</td>
+        <td>{{ side_a.vol_stats.iv|money(1) ~ '%' if side_a.vol_stats and side_a.vol_stats.iv is not none else "—" }}</td>
+        <td>{{ side_b.vol_stats.iv|money(1) ~ '%' if side_b.vol_stats and side_b.vol_stats.iv is not none else "—" }}</td>
+      </tr>
+      <tr>
+        <td>IV Rank</td>
+        <td>{{ side_a.vol_stats.iv_rank|money(0) if side_a.vol_stats and side_a.vol_stats.iv_rank is not none else "—" }}</td>
+        <td>{{ side_b.vol_stats.iv_rank|money(0) if side_b.vol_stats and side_b.vol_stats.iv_rank is not none else "—" }}</td>
+      </tr>
+      <tr>
+        <td>IV Percentile</td>
+        <td>{{ side_a.vol_stats.iv_percentile|money(0) if side_a.vol_stats and side_a.vol_stats.iv_percentile is not none else "—" }}</td>
+        <td>{{ side_b.vol_stats.iv_percentile|money(0) if side_b.vol_stats and side_b.vol_stats.iv_percentile is not none else "—" }}</td>
+      </tr>
+      <tr>
+        <td>Historical Vol (30d)</td>
+        <td>{{ side_a.vol_stats.hv_windows[0].value|money(1) ~ '%' if side_a.vol_stats and side_a.vol_stats.hv_windows[0].value is not none else "—" }}</td>
+        <td>{{ side_b.vol_stats.hv_windows[0].value|money(1) ~ '%' if side_b.vol_stats and side_b.vol_stats.hv_windows[0].value is not none else "—" }}</td>
+      </tr>
+    </tbody>
+  </table>
+  {% else %}
+  <p class="empty">Volatility stats aren't available for either ticker right now -- check that Moomoo OpenD is running.</p>
+  {% endif %}
+</div>
+
+{% if key_metrics_labels %}
+<div class="section">
+  <h3>Key Metrics (latest reported period)</h3>
+  <table>
+    <thead><tr><th>Metric</th><th>{{ side_a.bare_ticker }}</th><th>{{ side_b.bare_ticker }}</th></tr></thead>
+    <tbody>
+      {% for label in key_metrics_labels %}
+      <tr>
+        <td>{{ label }}</td>
+        <td>{{ side_a.key_metrics_latest.get(label)|money if side_a.key_metrics_latest.get(label) is not none else "—" }}</td>
+        <td>{{ side_b.key_metrics_latest.get(label)|money if side_b.key_metrics_latest.get(label) is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if income_labels %}
+<div class="section">
+  <h3>Income Statement (latest reported period)</h3>
+  <table>
+    <thead><tr><th>Line Item</th><th>{{ side_a.bare_ticker }}</th><th>{{ side_b.bare_ticker }}</th></tr></thead>
+    <tbody>
+      {% for label in income_labels %}
+      <tr>
+        <td>{{ label }}</td>
+        <td>{{ side_a.income_latest.get(label)|money if side_a.income_latest.get(label) is not none else "—" }}</td>
+        <td>{{ side_b.income_latest.get(label)|money if side_b.income_latest.get(label) is not none else "—" }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="two-col">
+  <div class="section">
+    <h3>{{ side_a.bare_ticker }} Key Price Levels</h3>
+    {% if side_a.key_levels %}
+    <table>
+      <thead><tr><th>Price</th><th>Type</th><th>Touches</th></tr></thead>
+      <tbody>
+        {% for lv in side_a.key_levels|sort(attribute="price", reverse=true) %}
+        <tr><td>{{ lv.price|money }}</td><td>{{ lv.type }}</td><td class="muted">{{ lv.touches }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No data.</p>
+    {% endif %}
+  </div>
+  <div class="section">
+    <h3>{{ side_b.bare_ticker }} Key Price Levels</h3>
+    {% if side_b.key_levels %}
+    <table>
+      <thead><tr><th>Price</th><th>Type</th><th>Touches</th></tr></thead>
+      <tbody>
+        {% for lv in side_b.key_levels|sort(attribute="price", reverse=true) %}
+        <tr><td>{{ lv.price|money }}</td><td>{{ lv.type }}</td><td class="muted">{{ lv.touches }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No data.</p>
+    {% endif %}
+  </div>
+</div>
+
+<script src="/static/chart.umd.js"></script>
+<script>
+  {% if side_a.closes and side_b.closes %}
+  (function () {
+    const closesA = {{ side_a.closes|tojson }};
+    const closesB = {{ side_b.closes|tojson }};
+    // Align on however many bars BOTH sides actually have (a recent listing
+    // or a data gap on one side shouldn't break the other) -- take the
+    // trailing N bars of each and normalize each to its own start = 100, so
+    // the two lines are directly comparable regardless of price scale.
+    const n = Math.min(closesA.length, closesB.length);
+    const tailA = closesA.slice(closesA.length - n);
+    const tailB = closesB.slice(closesB.length - n);
+    const normA = tailA.map((c) => (c / tailA[0]) * 100);
+    const normB = tailB.map((c) => (c / tailB[0]) * 100);
+    const labels = Array.from({ length: n }, (_, i) => i - n + 1);
+
+    new Chart(document.getElementById('perfChart').getContext('2d'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { label: {{ side_a.bare_ticker|tojson }}, data: normA, borderColor: '#ff5a1f', pointRadius: 0, tension: 0.1 },
+          { label: {{ side_b.bare_ticker|tojson }}, data: normB, borderColor: '#2ee08a', pointRadius: 0, tension: 0.1 },
+        ],
+      },
+      options: {
+        responsive: true,
+        plugins: { legend: { labels: { color: '#7d8493' } } },
+        scales: {
+          x: { title: { display: true, text: 'Trading days ago', color: '#7d8493' }, ticks: { color: '#7d8493', maxTicksLimit: 10 } },
+          y: { ticks: { color: '#7d8493' } },
+        },
+      },
+    });
+  })();
+  {% endif %}
+</script>
+
+{% endif %}
+{% endblock %}

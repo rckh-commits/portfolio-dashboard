@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Strategies{% endblock %}
+{% block content %}
+
+
+<div class="section-header">
+  <h2>Strategies</h2>
+  <span style="display:flex; gap:0.5rem;">
+    <form method="post" action="/strategies/auto-classify">
+      <button type="submit">Auto-group positions</button>
+    </form>
+    <a href="/spx-calendar"><button type="button">Options Structuring</button></a>
+  </span>
+</div>
+<p class="muted">Trades sharing a strategy group (set on the trade's detail page, or auto-detected -- covered call, spread, straddle/strangle -- from ungrouped legs on the same underlying), with combined P/L across all legs. A strategy drops off this page once every leg in it is closed.</p>
+
+{% if strategies %}
+{% for s in strategies %}
+<div class="section" id="{{ s.name|urlencode }}">
+  <div class="section-header">
+    <h3>{{ s.name }}</h3>
+    <div>
+      <div class="stat-value {{ 'pos' if s.total_pnl > 0 else 'neg' if s.total_pnl < 0 else '' }}" style="text-align:right;">
+        {{ s.total_pnl|money }}
+      </div>
+      {% if s.payoff %}
+      <div class="muted" style="text-align:right; font-size:0.8rem;">
+        theoretical: max profit {{ s.payoff.max_profit|money if s.payoff.max_profit is not none else "unbounded" }},
+        max loss {{ s.payoff.max_loss|money if s.payoff.max_loss is not none else "unbounded" }}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  <table>
+    <thead>
+      <tr><th>Symbol</th><th>Class</th><th>Side</th><th>Qty</th><th>Entry</th><th>Mark/Exit</th><th>Status</th><th>P/L</th></tr>
+    </thead>
+    <tbody>
+      {% for leg in s.legs %}
+      <tr>
+        <td><a href="/trades/{{ leg.trade.id }}">{{ leg.trade.symbol|ticker }}</a></td>
+        <td>{{ leg.trade.asset_class }}</td>
+        <td>{{ leg.trade.side }}</td>
+        <td>{{ leg.quantity }}{% if leg.quantity != leg.trade.quantity %} <span class="muted">of {{ leg.trade.quantity }}</span>{% endif %}</td>
+        <td>{{ leg.trade.entry_price|money }}</td>
+        <td>{{ leg.mark|money if leg.mark is not none else "—" }}</td>
+        <td><span class="badge {{ leg.trade.status }}">{{ leg.trade.status }}</span></td>
+        <td class="{{ 'pos' if leg.pnl and leg.pnl > 0 else 'neg' if leg.pnl and leg.pnl < 0 else '' }}">
+          {{ leg.pnl|money if leg.pnl is not none else "—" }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% else %}
+<p class="empty">No strategy groups yet. Set a "Strategy group" label on related trades (e.g. a covered call's stock + option legs) from each trade's detail page.</p>
+{% endif %}
+
+{% endblock %}

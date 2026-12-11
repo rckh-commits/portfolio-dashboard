@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Portfolio Dashboard{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css?v={{ asset_version('style.css') }}">
+</head>
+<body>
+  <nav class="topnav">
+    <div class="brand">Portfolio Dashboard</div>
+    <a href="/">Dashboard</a>
+    <a href="/trades">Trades</a>
+    <a href="/positions">Positions</a>
+    <a href="/realized">Realized P/L</a>
+    <a href="/strategies">Strategies</a>
+    <a href="/wheel/KWEB">Wheel</a>
+    <a href="/calculator">Calculator</a>
+    <a href="/screener">Screener</a>
+    <a href="/leap">LEAP</a>
+    <a href="/compare">Compare</a>
+    <a href="/alerts">Alerts</a>
+    <a href="/review">Review</a>
+    <a href="/journal">Journal</a>
+    <a href="/backup">Backup</a>
+    <form class="topnav-search" method="get" action="/analyze">
+      <input type="text" name="ticker" placeholder="Analyze ticker..." autocomplete="off">
+      <button type="submit">Go</button>
+    </form>
+  </nav>
+  <main class="container">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

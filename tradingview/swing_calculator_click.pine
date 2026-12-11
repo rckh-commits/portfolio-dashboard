@@ -1,0 +1,300 @@
+//@version=5
+indicator("Swing Trade Calculator (click entry)", shorttitle="SL/TP Calc", overlay=true, max_bars_back=300, max_lines_count=100, max_labels_count=100)
+
+// =============================================================================
+// Click a price on the chart -> stop loss, three take-profit levels and the
+// number of shares to buy/sell, for the dollar amount you are willing to risk.
+//
+//   shares = risk $ / |entry - stop|        (so |entry - stop| x shares = risk $)
+//
+// Your rules, applied to the clicked entry:
+//   Stop  long : broken level - ATR(14)      short: broken level + ATR (chart timeframe; switchable to daily)
+//   The "broken level" is the nearest swing high/low cluster, unfilled 10%+ daily
+//   gap or daily 20D EMA on the far side of your entry (below it for a long,
+//   above it for a short). Type a price into "Broken level" to override it.
+//   Take profit  40% of position at 1:2, 30% at 1:3, 30% at 1:4
+//   (risk = |entry - stop|; target = entry +/- risk x multiple).
+//   Risk should be under 8% of price, ideally 3-5% (shown in the table).
+//
+// How to use: add the indicator and click the entry price when prompted. To move
+// it later, open Settings and use the crosshair next to "Entry price". Pick Long
+// or Short, and enter the amount to risk.
+//
+// Stop loss: the DEFAULT is the ATR stop (broken level -/+ ATR, on the chart timeframe), drawn
+// automatically. Adding the indicator asks for two clicks: the entry, then a
+// second click for "My stop line", which can go ANYWHERE -- it is ignored while
+// "Use my stop line" is unticked, so the ATR stop is used regardless of where
+// you clicked.
+// To adjust the stop: drag "My stop line" to where you want it, then tick "Use
+// my stop line". The take-profit levels and the share count recalculate
+// immediately: shares = risk $ / |entry - stop|, targets = entry +/- risk x 2,
+// 3, 4. Untick the box to go back to the ATR stop.
+//
+// Why a tick box: the script only sees the line's current price, not whether you
+// moved it, so it cannot tell "left where I clicked" from "dragged here on
+// purpose". The box is that signal.
+//
+// An indicator cannot place orders; this only calculates and draws the levels.
+// =============================================================================
+
+// ------------------------------- inputs --------------------------------------
+G_TRADE = "Trade"
+entryPx   = input.price(0.0, "Entry price (click on the chart)", confirm = true, inline = "pick", group = G_TRADE)
+entryTime = input.time(timestamp("01 Jan 2025 00:00 +0000"), "Time", confirm = true, inline = "pick", group = G_TRADE)
+useLastPrice = input.bool(false, "Use the latest price as the entry (ignores the clicked entry)", tooltip = "Tick this to use the most recent close as the entry. Handy when you change ticker: the ticket updates at once instead of using the old symbol's clicked price. Also used automatically whenever no entry has been clicked.", group = G_TRADE)
+dirInput  = input.string("Long", "Direction", options = ["Long", "Short"], group = G_TRADE)
+riskAmt   = input.float(500.0, "Amount I am willing to risk ($)", minval = 1.0, group = G_TRADE)
+levelOverride = input.float(0.0, "Broken level (0 = nearest level, automatic)", minval = 0.0, group = G_TRADE)
+stopOverride  = input.price(0.0, "My stop line (second click: click anywhere)", confirm = true, tooltip = "The second click can go anywhere: it is ignored while the box below is unticked, and the ATR stop (broken level minus, or plus for a short, the ATR) is used. To use your own stop, drag this line to where you want it, then tick the box below.", group = G_TRADE)
+useMyStop     = input.bool(false, "Use my stop line instead of the ATR stop", group = G_TRADE)
+
+G_EXIT = "Stop loss and take profit"
+atrLen = input.int(14, "ATR length", minval = 1, group = G_EXIT)
+atrTf = input.string("Chart timeframe", "ATR timeframe", options = ["Chart timeframe", "Daily"], tooltip = "Chart timeframe: the stop distance follows whatever timeframe the chart is on, so it changes when you change timeframe. Daily: always the daily ATR, whatever the chart timeframe.", group = G_EXIT)
+tpF1   = input.float(40.0, "TP1: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR1   = input.float(2.0, "TP1: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+tpF2   = input.float(30.0, "TP2: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR2   = input.float(3.0, "TP2: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+tpF3   = input.float(30.0, "TP3: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR3   = input.float(4.0, "TP3: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+maxRiskPx = input.float(8.0, "Warn when risk is over % of price", minval = 0.5, step = 0.5, group = G_EXIT)
+idealRiskPx = input.float(5.0, "Ideal risk ceiling, % of price", minval = 0.5, step = 0.5, group = G_EXIT)
+
+G_LVL = "Levels used to find the broken level"
+swingN     = input.int(3, "Swing high/low: bars each side", minval = 1, group = G_LVL)
+clusterPct = input.float(0.5, "Merge swing points within %", minval = 0.05, step = 0.05, group = G_LVL) / 100.0
+gapMinPct  = input.float(10.0, "Gap level: minimum gap %", minval = 1.0, step = 0.5, group = G_LVL) / 100.0
+maxPoints  = input.int(60, "Max swing points kept", minval = 10, maxval = 200, group = G_LVL)
+lookBars   = input.int(200, "Ignore swing points older than N bars", minval = 20, group = G_LVL)
+
+if timeframe.in_seconds() > 86400
+    runtime.error("Use a chart timeframe of 1 day or lower.")
+
+// Storage and the table are declared before the functions that use them: Pine
+// functions can only see globals declared above them.
+var float[] ptPrice = array.new_float(0)
+var int[] ptType = array.new_int(0)
+var int[] ptBar = array.new_int(0)
+var float[] lvlPrice = array.new_float(0)
+var string[] lvlName = array.new_string(0)
+var float[] candP = array.new_float(0)
+var string[] candName = array.new_string(0)
+var table tbl = table.new(position.top_right, 2, 12, bgcolor = color.new(color.black, 70), border_width = 1, border_color = color.new(color.gray, 60))
+var line[] tLines = array.new_line(0)
+var label[] tLabels = array.new_label(0)
+
+// ------------------------------- helpers -------------------------------------
+// Daily-series context: ATR, 20D EMA, and the latest gap of gapMinPct+ that no
+// bar since has traded back through (up gap -> support at the prior close; down
+// gap -> resistance there).
+f_dailyCtx() =>
+    float e = ta.ema(close, 20)
+    float a = ta.atr(atrLen)
+    var float gl = na
+    float prevC = close[1]
+    float g = (open - prevC) / prevC
+    if (not na(g)) and math.abs(g) >= gapMinPct
+        gl := prevC
+    if (not na(gl)) and low <= gl and gl <= high
+        gl := na
+    [e, a, gl]
+
+f_pushLevel(float p, bool hasH, bool hasL, int cnt) =>
+    string nm = (hasH and hasL ? "swing S/R" : (hasH ? "swing resistance" : "swing support")) + " x" + str.tostring(cnt)
+    array.push(lvlPrice, p)
+    array.push(lvlName, nm)
+
+f_row(int r, string a, string b, color c) =>
+    table.cell(tbl, 0, r, a, text_color = color.white, text_size = size.small, text_halign = text.align_left)
+    table.cell(tbl, 1, r, b, text_color = c, text_size = size.small, text_halign = text.align_left)
+
+f_blank(int fromRow) =>
+    for r = fromRow to 11
+        f_row(r, "", "", color.white)
+
+// ------------------------------- data ----------------------------------------
+[dEma, dAtr, gapLvl] = request.security(syminfo.tickerid, "D", f_dailyCtx(), lookahead = barmerge.lookahead_off)
+// ATR for the stop. Follows the chart timeframe by default, so changing the
+// timeframe changes the stop; "Daily" keeps the daily ATR on any chart.
+float chartAtr = ta.atr(atrLen)
+float useAtr = atrTf == "Daily" ? dAtr : chartAtr
+string atrLbl = atrTf == "Daily" ? "Daily ATR(" + str.tostring(atrLen) + ")" : "ATR(" + str.tostring(atrLen) + ") " + timeframe.period
+
+// ------------------------------- levels --------------------------------------
+float ph = ta.pivothigh(high, swingN, swingN)
+float pl = ta.pivotlow(low, swingN, swingN)
+bool newPivot = false
+if not na(ph)
+    array.push(ptPrice, ph)
+    array.push(ptType, 1)
+    array.push(ptBar, bar_index - swingN)
+    newPivot := true
+if not na(pl)
+    array.push(ptPrice, pl)
+    array.push(ptType, -1)
+    array.push(ptBar, bar_index - swingN)
+    newPivot := true
+while array.size(ptPrice) > maxPoints
+    array.shift(ptPrice)
+    array.shift(ptType)
+    array.shift(ptBar)
+
+// Cluster nearby swing points into single levels (rebuilt only on a new pivot).
+if newPivot
+    array.clear(lvlPrice)
+    array.clear(lvlName)
+    float[] fp = array.new_float(0)
+    int[] ft = array.new_int(0)
+    for i = 0 to array.size(ptPrice) - 1
+        if bar_index - array.get(ptBar, i) <= lookBars
+            array.push(fp, array.get(ptPrice, i))
+            array.push(ft, array.get(ptType, i))
+    int nfp = array.size(fp)
+    if nfp > 0
+        int[] order = array.sort_indices(fp)
+        float csum = 0.0
+        int ccnt = 0
+        bool cH = false
+        bool cL = false
+        float lastP = na
+        for k = 0 to nfp - 1
+            int ix = array.get(order, k)
+            float p = array.get(fp, ix)
+            int t = array.get(ft, ix)
+            if ccnt > 0 and math.abs(p - lastP) / lastP <= clusterPct
+                csum += p
+                ccnt += 1
+            else
+                if ccnt > 0
+                    f_pushLevel(csum / ccnt, cH, cL, ccnt)
+                csum := p
+                ccnt := 1
+                cH := false
+                cL := false
+            lastP := p
+            if t > 0
+                cH := true
+            else
+                cL := true
+        f_pushLevel(csum / ccnt, cH, cL, ccnt)
+
+// Candidates: swing levels + latest unfilled gap + daily 20D EMA.
+array.clear(candP)
+array.clear(candName)
+int nlv = array.size(lvlPrice)
+if nlv > 0
+    for i = 0 to nlv - 1
+        array.push(candP, array.get(lvlPrice, i))
+        array.push(candName, array.get(lvlName, i))
+if not na(gapLvl)
+    array.push(candP, gapLvl)
+    array.push(candName, "unfilled gap")
+if not na(dEma)
+    array.push(candP, dEma)
+    array.push(candName, "daily 20D EMA")
+
+// The bar the entry was clicked on (falls back to the last bar if the click time
+// is after the loaded data).
+var int entryBarIdx = na
+if na(entryBarIdx) and time >= entryTime
+    entryBarIdx := bar_index
+
+// ------------------------------- the ticket ----------------------------------
+if barstate.islast
+    while array.size(tLines) > 0
+        line.delete(array.pop(tLines))
+    while array.size(tLabels) > 0
+        label.delete(array.pop(tLabels))
+
+    // Entry: the clicked price, or the latest close when "Use the latest price"
+    // is ticked or nothing has been clicked yet. Lets you change ticker and see
+    // a ticket immediately, without re-clicking an entry from the old symbol.
+    bool usingLast = useLastPrice or entryPx <= 0
+    float ePx = usingLast ? close : entryPx
+    if na(ePx) or ePx <= 0
+        f_row(0, "No price", "no price data on this chart yet", color.yellow)
+        f_blank(1)
+    else
+        bool isLong = dirInput == "Long"
+        float lvl = na
+        string lvlTxt = ""
+        if levelOverride > 0
+            lvl := levelOverride
+            lvlTxt := "manual"
+        else
+            float bestD = na
+            int ncp = array.size(candP)
+            if ncp > 0
+                for k = 0 to ncp - 1
+                    float lp = array.get(candP, k)
+                    bool onSide = isLong ? lp < ePx : lp > ePx
+                    if onSide
+                        float d = math.abs(ePx - lp)
+                        if na(bestD) or d < bestD
+                            bestD := d
+                            lvl := lp
+                            lvlTxt := array.get(candName, k)
+
+        // "My stop line" replaces the ATR rule only when "Use my stop line" is
+        // ticked; the take-profit levels and the share count are then
+        // recalculated from it.
+        bool manualStop = useMyStop and stopOverride > 0
+        float stopP = na
+        if manualStop
+            stopP := stopOverride
+        else if (not na(lvl)) and (not na(useAtr))
+            stopP := isLong ? lvl - useAtr : lvl + useAtr
+        bool stopOk = (not na(stopP)) and (isLong ? stopP < ePx : stopP > ePx)
+
+        if (not manualStop) and na(lvl)
+            f_row(0, "Cannot size", "no level " + (isLong ? "below" : "above") + " the entry - type one into 'Broken level', or tick 'Use my stop line'", color.red)
+            f_blank(1)
+        else if (not manualStop) and na(useAtr)
+            f_row(0, "Cannot size", "ATR is not available for this symbol - tick 'Use my stop line'", color.red)
+            f_blank(1)
+        else if not stopOk
+            f_row(0, "Cannot size", "stop lands on the wrong side of the entry - check Direction / Broken level", color.red)
+            f_blank(1)
+        else
+            float sgn = isLong ? 1.0 : -1.0
+            float risk = math.abs(ePx - stopP)
+            float riskPctPx = risk / ePx * 100.0
+            float shares = math.floor(riskAmt / risk)
+            float sh1 = math.floor(shares * tpF1 / 100.0)
+            float sh2 = math.floor(shares * tpF2 / 100.0)
+            float sh3 = shares - sh1 - sh2
+            float tp1P = ePx + sgn * risk * tpR1
+            float tp2P = ePx + sgn * risk * tpR2
+            float tp3P = ePx + sgn * risk * tpR3
+            color rc = riskPctPx <= idealRiskPx ? color.lime : (riskPctPx <= maxRiskPx ? color.yellow : color.red)
+            string verb = isLong ? "BUY" : "SELL SHORT"
+
+            int x1 = (usingLast or na(entryBarIdx)) ? bar_index : entryBarIdx
+            int x2 = bar_index + 6
+            color cSl = color.new(color.red, 5)
+            color cTp = color.new(color.teal, 5)
+            color cEn = color.new(color.gray, 10)
+            array.push(tLines, line.new(x1, ePx, x2, ePx, color = cEn, style = line.style_dotted))
+            array.push(tLines, line.new(x1, stopP, x2, stopP, color = cSl, width = 2))
+            array.push(tLines, line.new(x1, tp1P, x2, tp1P, color = cTp))
+            array.push(tLines, line.new(x1, tp2P, x2, tp2P, color = cTp))
+            array.push(tLines, line.new(x1, tp3P, x2, tp3P, color = cTp))
+            array.push(tLabels, label.new(x2, ePx, "ENTRY " + str.tostring(ePx, format.mintick) + "  " + verb + " " + str.tostring(shares, "#") + " sh", style = label.style_label_left, color = cEn, textcolor = color.white, size = size.small))
+            array.push(tLabels, label.new(x2, stopP, "SL " + str.tostring(stopP, format.mintick) + (manualStop ? " (manual)" : "") + "  (risk $" + str.tostring(shares * risk, "#") + ")", style = label.style_label_left, color = cSl, textcolor = color.white, size = size.small))
+            array.push(tLabels, label.new(x2, tp1P, "TP1 " + str.tostring(tp1P, format.mintick) + "  exit " + str.tostring(sh1, "#") + " sh @ 1:" + str.tostring(tpR1, "#.#"), style = label.style_label_left, color = cTp, textcolor = color.white, size = size.small))
+            array.push(tLabels, label.new(x2, tp2P, "TP2 " + str.tostring(tp2P, format.mintick) + "  exit " + str.tostring(sh2, "#") + " sh @ 1:" + str.tostring(tpR2, "#.#"), style = label.style_label_left, color = cTp, textcolor = color.white, size = size.small))
+            array.push(tLabels, label.new(x2, tp3P, "TP3 " + str.tostring(tp3P, format.mintick) + "  exit " + str.tostring(sh3, "#") + " sh @ 1:" + str.tostring(tpR3, "#.#"), style = label.style_label_left, color = cTp, textcolor = color.white, size = size.small))
+
+            string note = shares < 1 ? "risk amount too small for this stop distance" : (riskPctPx > maxRiskPx ? "risk is over " + str.tostring(maxRiskPx, "#.#") + "% of price - stop too wide" : (riskPctPx > idealRiskPx ? "above the ideal 3-5% of price" : "within the ideal range"))
+            f_row(0, "Direction", isLong ? "Long" : "Short", color.white)
+            f_row(1, "Entry", str.tostring(ePx, format.mintick) + (usingLast ? "  (latest price)" : ""), color.white)
+            f_row(2, "Broken level", manualStop ? "not used (manual stop)" : str.tostring(lvl, format.mintick) + "  (" + lvlTxt + ")", color.white)
+            f_row(3, atrLbl, manualStop ? "not used (manual stop)" : str.tostring(useAtr, format.mintick), color.white)
+            f_row(4, "Stop loss", str.tostring(stopP, format.mintick) + (manualStop ? "  (manual override)" : "  (ATR stop, default)"), color.red)
+            f_row(5, "Risk per share", str.tostring(risk, format.mintick) + "  (" + str.tostring(riskPctPx, "#.#") + "% of price)", rc)
+            f_row(6, isLong ? "Shares to BUY" : "Shares to SELL", str.tostring(shares, "#") + "  (risk $" + str.tostring(shares * risk, "#") + " of $" + str.tostring(riskAmt, "#") + ")", color.aqua)
+            f_row(7, "Position value", "$" + str.tostring(shares * ePx, "#"), color.white)
+            f_row(8, "TP1 " + str.tostring(tpF1, "#") + "%", str.tostring(tp1P, format.mintick) + "  " + str.tostring(sh1, "#") + " sh", color.teal)
+            f_row(9, "TP2 " + str.tostring(tpF2, "#") + "%", str.tostring(tp2P, format.mintick) + "  " + str.tostring(sh2, "#") + " sh", color.teal)
+            f_row(10, "TP3 " + str.tostring(tpF3, "#") + "%", str.tostring(tp3P, format.mintick) + "  " + str.tostring(sh3, "#") + " sh", color.teal)
+            f_row(11, "Note", note, rc)

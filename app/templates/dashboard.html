@@ -1,0 +1,348 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+
+<div class="card-row">
+  <div class="stat-card">
+    <div class="stat-label">Market Value</div>
+    <div class="stat-value">{{ total_value|money if total_value else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Cost Basis</div>
+    <div class="stat-value">{{ total_cost|money if total_cost else "—" }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Unrealized P/L</div>
+    <div class="stat-value {{ 'pos' if total_unrealized and total_unrealized > 0 else 'neg' if total_unrealized and total_unrealized < 0 else '' }}">
+      {{ total_unrealized|money if total_unrealized is not none else "—" }}
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Realized P/L</div>
+    <div class="stat-value {{ 'pos' if overview.total_pnl and overview.total_pnl > 0 else 'neg' if overview.total_pnl and overview.total_pnl < 0 else '' }}">
+      <a href="/realized" style="color:inherit;">{{ overview.total_pnl|money if overview.total_pnl is not none else "—" }}</a>
+    </div>
+  </div>
+  <div class="stat-card" title="Unrealized change since today's first price check, plus any trades closed today. Not an official prior-close comparison.">
+    <div class="stat-label">Daily P/L</div>
+    <div class="stat-value {{ 'pos' if daily.total and daily.total > 0 else 'neg' if daily.total and daily.total < 0 else '' }}">
+      {{ daily.total|money if daily.total is not none else "—" }}
+    </div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Win Rate (closed)</div>
+    <div class="stat-value">{{ overview.win_rate|pct if overview.win_rate is not none else "—" }}</div>
+  </div>
+</div>
+
+{% if allocation %}
+<div class="section">
+  <h2>Allocation by Asset Class</h2>
+  <div class="allocation-bar">
+    {% for cls, val in allocation.items() %}
+      <div class="allocation-segment allocation-{{ cls }}" style="width: {{ (val / total_value * 100) if total_value else 0 }}%;" title="{{ cls }}: {{ val|money }}"></div>
+    {% endfor %}
+  </div>
+  <ul class="allocation-legend">
+    {% for cls, val in allocation.items() %}
+      <li><span class="swatch allocation-{{ cls }}"></span>{{ cls }} — {{ val|money }} ({{ (val / total_value if total_value else 0)|pct(1) }})</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="section">
+  <div class="section-header">
+    <h2>Open Positions</h2>
+    <span style="display:flex; gap:0.5rem; align-items:center;">
+      <button type="button" id="collapse-all-btn">Collapse all</button>
+      <button type="button" id="expand-all-btn">Expand all</button>
+      <form method="post" action="/prices/refresh" style="display:inline">
+        <input type="hidden" name="force" value="true">
+        <button type="submit">Refresh prices</button>
+      </form>
+    </span>
+  </div>
+
+  {% if alloc_error %}
+  <p class="empty" style="color: var(--neg)">{{ alloc_error }}</p>
+  {% endif %}
+
+  {% if positions %}
+  <form id="groups-form" method="post" action="/trades/bulk-update-groups">
+    <input type="hidden" name="redirect_to" value="/">
+  </form>
+  <div id="groups-unsaved" class="bulk-toolbar" style="display:none">
+    <span id="groups-unsaved-count" class="muted"></span>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        {% for col, label in [("symbol","Symbol"),("strategy_group","Group"),("asset_class","Class"),("side","Side"),("quantity","Qty"),("entry_price","Entry"),("mark","Mark"),("source","Source"),("market_value","Mkt Value"),("unrealized_pnl","Unrealized P/L"),("daily_pnl","Daily P/L")] %}
+        <th><a href="{{ sort_link(col) }}">{{ label }}{{ sort_indicator(col) }}</a></th>
+        {% endfor %}
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for cblock in position_blocks %}
+      <tr class="group-header-row currency-header-row" data-ccy-row="{{ cblock.currency }}">
+        <td colspan="8">
+          <button type="button" class="group-toggle currency-toggle" data-target="ccy:{{ cblock.currency }}">▾</button>
+          {{ cblock.currency }}
+        </td>
+        <td>{{ cblock.market_value|money if cblock.market_value is not none else "—" }}</td>
+        <td class="{{ 'pos' if cblock.unrealized_pnl and cblock.unrealized_pnl > 0 else 'neg' if cblock.unrealized_pnl and cblock.unrealized_pnl < 0 else '' }}">
+          {{ cblock.unrealized_pnl|money if cblock.unrealized_pnl is not none else "—" }}
+        </td>
+        <td class="{{ 'pos' if cblock.daily_pnl and cblock.daily_pnl > 0 else 'neg' if cblock.daily_pnl and cblock.daily_pnl < 0 else '' }}">
+          {{ cblock.daily_pnl|money if cblock.daily_pnl is not none else "—" }}
+        </td>
+        <td></td>
+      </tr>
+      {% for tblock in cblock.types %}
+      <tr class="group-header-row type-header-row" data-type-row="{{ tblock.key }}">
+        <td colspan="8">
+          <button type="button" class="group-toggle type-toggle" data-target="type:{{ tblock.key }}">▾</button>
+          <span class="type-header-label">{{ tblock.label }}</span> <span class="muted">({{ tblock.positions|length }})</span>
+        </td>
+        <td>{{ tblock.market_value|money if tblock.market_value is not none else "—" }}</td>
+        <td class="{{ 'pos' if tblock.unrealized_pnl and tblock.unrealized_pnl > 0 else 'neg' if tblock.unrealized_pnl and tblock.unrealized_pnl < 0 else '' }}">
+          {{ tblock.unrealized_pnl|money if tblock.unrealized_pnl is not none else "—" }}
+        </td>
+        <td class="{{ 'pos' if tblock.daily_pnl and tblock.daily_pnl > 0 else 'neg' if tblock.daily_pnl and tblock.daily_pnl < 0 else '' }}">
+          {{ tblock.daily_pnl|money if tblock.daily_pnl is not none else "—" }}
+        </td>
+        <td></td>
+      </tr>
+      {% for sub in tblock.subgroups %}
+      {% if sub.name %}
+      <tr class="group-header-row sub-header-row" data-sub-row="{{ tblock.key }}::{{ sub.name }}">
+        <td colspan="8">
+          <button type="button" class="group-toggle sub-toggle" data-target="sub:{{ tblock.key }}::{{ sub.name }}">▾</button>
+          <span class="sub-header-label">{{ sub.name }}</span> <span class="muted">({{ sub.positions|length }})</span>
+        </td>
+        <td>{{ sub.market_value|money if sub.market_value is not none else "—" }}</td>
+        <td class="{{ 'pos' if sub.unrealized_pnl and sub.unrealized_pnl > 0 else 'neg' if sub.unrealized_pnl and sub.unrealized_pnl < 0 else '' }}">
+          {{ sub.unrealized_pnl|money if sub.unrealized_pnl is not none else "—" }}
+        </td>
+        <td class="{{ 'pos' if sub.daily_pnl and sub.daily_pnl > 0 else 'neg' if sub.daily_pnl and sub.daily_pnl < 0 else '' }}">
+          {{ sub.daily_pnl|money if sub.daily_pnl is not none else "—" }}
+        </td>
+        <td></td>
+      </tr>
+      {% endif %}
+      {% for p in sub.positions %}
+      <tr data-ccy="{{ cblock.currency }}" data-type="{{ tblock.key }}"{% if sub.name %} data-sub="{{ tblock.key }}::{{ sub.name }}"{% endif %}>
+        <td>
+          <a href="/trades/{{ p.trade.id }}">{{ p.trade.symbol|ticker }}</a> <a href="/stock/{{ p.trade.symbol }}" class="muted">[fin]</a>
+          {% if p.is_allocation %}<span class="badge open" title="Part of a split position">split</span>{% endif %}
+        </td>
+        <td>
+          {% if p.has_allocations %}
+            {{ p.strategy_group or "—" }}
+          {% else %}
+          <span class="group-edit-cell">
+            <input type="text" name="group_values" class="group-input" data-original="{{ p.strategy_group or '' }}" value="{{ p.strategy_group or '' }}" placeholder="e.g. AAPL Covered Call" form="groups-form">
+            <input type="hidden" name="group_trade_ids" value="{{ p.trade.id }}" form="groups-form">
+            <button type="submit" form="groups-form" class="group-save-btn">Save</button>
+          </span>
+          {% endif %}
+          <details>
+            <summary class="muted">split</summary>
+            {% if p.all_allocations %}
+            <table class="split-mini-table">
+              <tbody>
+                {% for a in p.all_allocations %}
+                <tr>
+                  <td>{{ a.strategy_group }}</td>
+                  <td>{{ a.quantity }}</td>
+                  <td>
+                    <form method="post" action="/trades/{{ p.trade.id }}/allocations/{{ a.id }}/delete" style="display:inline">
+                      <input type="hidden" name="redirect_to" value="/">
+                      <button type="submit" class="remove-leg-btn">×</button>
+                    </form>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+            {% endif %}
+            {% if p.remaining_qty > 0 %}
+            <form method="post" action="/trades/{{ p.trade.id }}/allocations/bulk" class="split-add-form" data-remaining="{{ p.remaining_qty }}">
+              <input type="hidden" name="redirect_to" value="/">
+              <div class="split-add-rows">
+                <div class="split-add-row">
+                  <input type="text" name="strategy_group" placeholder="e.g. AAPL Covered Call #2" required>
+                  <input type="number" step="any" name="quantity" placeholder="qty" max="{{ p.remaining_qty }}" value="{{ p.remaining_qty }}" required>
+                  <button type="button" class="split-remove-row-btn" style="display:none">×</button>
+                </div>
+              </div>
+              <div class="inline-form">
+                <button type="button" class="split-add-row-btn">+ another split</button>
+                <button type="submit">Save</button>
+              </div>
+            </form>
+            <p class="muted">{{ p.remaining_qty }} of {{ p.trade.quantity }} unallocated</p>
+            {% else %}
+            <p class="muted">Fully allocated ({{ p.trade.quantity }})</p>
+            {% endif %}
+          </details>
+        </td>
+        <td>{{ p.trade.asset_class }}</td>
+        <td>{{ p.trade.side }}</td>
+        <td>{{ p.quantity }}</td>
+        <td>{{ p.trade.entry_price|money }}</td>
+        <td>
+          {{ p.quote.price|money if p.quote.price is not none else "—" }}
+          {% if p.quote.stale %}<span class="badge stale">stale</span>{% endif %}
+        </td>
+        <td>{{ p.quote.source or "—" }}</td>
+        <td>{{ p.market_value|money if p.market_value is not none else "—" }}</td>
+        <td class="{{ 'pos' if p.unrealized_pnl and p.unrealized_pnl > 0 else 'neg' if p.unrealized_pnl and p.unrealized_pnl < 0 else '' }}">
+          {{ p.unrealized_pnl|money if p.unrealized_pnl is not none else "—" }}
+        </td>
+        <td class="{{ 'pos' if p.daily_pnl and p.daily_pnl > 0 else 'neg' if p.daily_pnl and p.daily_pnl < 0 else '' }}">
+          {{ p.daily_pnl|money if p.daily_pnl is not none else "—" }}
+        </td>
+        <td>
+          <details>
+            <summary>Set price</summary>
+            <form method="post" action="/prices/manual" class="inline-form">
+              <input type="hidden" name="symbol" value="{{ p.trade.symbol }}">
+              <input type="hidden" name="asset_class" value="{{ p.trade.asset_class }}">
+              <input type="number" step="any" name="price" placeholder="price" required>
+              <button type="submit">Save</button>
+            </form>
+          </details>
+        </td>
+      </tr>
+      {% if p.quote.error %}
+      <tr class="error-row" data-ccy="{{ cblock.currency }}" data-type="{{ tblock.key }}"{% if sub.name %} data-sub="{{ tblock.key }}::{{ sub.name }}"{% endif %}><td colspan="12">Price fetch error: {{ p.quote.error }}</td></tr>
+      {% endif %}
+      {% endfor %}
+      {% endfor %}
+      {% endfor %}
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <script>
+    (() => {
+      const toggles = () => Array.from(document.querySelectorAll('.group-toggle'));
+      const findToggle = (target) => toggles().find(b => b.dataset.target === target);
+
+      // Every row's visibility is re-derived from scratch on each change, rather
+      // than incrementally shown/hidden per click -- with three nested collapse
+      // levels (currency, type within it, and a structured-trade's own
+      // sub-group within that), incremental hide/show would need to remember
+      // and restore each descendant's own state whenever an ancestor toggles,
+      // which is exactly the kind of thing that quietly drifts out of sync.
+      // Recomputing from the current button states each time can't.
+      const isCollapsed = (kind, key) => {
+        const btn = findToggle(kind + ':' + key);
+        return !!(btn && btn.dataset.collapsed === '1');
+      };
+
+      const recompute = () => {
+        document.querySelectorAll('tr[data-type-row]').forEach(tr => {
+          const ccy = tr.dataset.typeRow.split('::')[0];
+          tr.style.display = isCollapsed('ccy', ccy) ? 'none' : '';
+        });
+        document.querySelectorAll('tr[data-sub-row]').forEach(tr => {
+          const [ccy, type] = tr.dataset.subRow.split('::');
+          const hidden = isCollapsed('ccy', ccy) || isCollapsed('type', ccy + '::' + type);
+          tr.style.display = hidden ? 'none' : '';
+        });
+        document.querySelectorAll('tr[data-type]').forEach(tr => {
+          const hidden = isCollapsed('ccy', tr.dataset.ccy)
+            || isCollapsed('type', tr.dataset.type)
+            || (tr.dataset.sub ? isCollapsed('sub', tr.dataset.sub) : false);
+          tr.style.display = hidden ? 'none' : '';
+        });
+      };
+
+      const setCollapsed = (btn, collapsed) => {
+        btn.dataset.collapsed = collapsed ? '1' : '0';
+        btn.textContent = collapsed ? '▸' : '▾';
+        localStorage.setItem('dash-group-collapsed:' + btn.dataset.target, collapsed ? '1' : '0');
+      };
+
+      toggles().forEach(btn => {
+        setCollapsed(btn, localStorage.getItem('dash-group-collapsed:' + btn.dataset.target) === '1');
+        btn.addEventListener('click', () => {
+          setCollapsed(btn, btn.dataset.collapsed !== '1');
+          recompute();
+        });
+      });
+      recompute();
+
+      document.getElementById('collapse-all-btn').addEventListener('click', () => {
+        toggles().forEach(btn => setCollapsed(btn, true));
+        recompute();
+      });
+      document.getElementById('expand-all-btn').addEventListener('click', () => {
+        toggles().forEach(btn => setCollapsed(btn, false));
+        recompute();
+      });
+    })();
+
+    (() => {
+      const inputs = () => Array.from(document.querySelectorAll('.group-input'));
+      const banner = document.getElementById('groups-unsaved');
+      const countEl = document.getElementById('groups-unsaved-count');
+
+      const isDirty = (el) => el.value !== el.dataset.original;
+
+      const refresh = () => {
+        const dirty = inputs().filter(isDirty);
+        inputs().forEach(el => el.classList.toggle('dirty', isDirty(el)));
+        if (dirty.length > 0) {
+          banner.style.display = '';
+          countEl.textContent = dirty.length + ' unsaved change' + (dirty.length === 1 ? '' : 's') + ' -- click Save on any row to save them all';
+        } else {
+          banner.style.display = 'none';
+        }
+      };
+
+      inputs().forEach(el => el.addEventListener('input', refresh));
+      refresh();
+    })();
+
+    document.querySelectorAll('.split-add-form').forEach(form => {
+      const rowsContainer = form.querySelector('.split-add-rows');
+      const addBtn = form.querySelector('.split-add-row-btn');
+
+      const wireRemove = (row) => {
+        row.querySelector('.split-remove-row-btn').addEventListener('click', () => {
+          row.remove();
+          updateRemoveVisibility();
+        });
+      };
+
+      const updateRemoveVisibility = () => {
+        const rows = rowsContainer.querySelectorAll('.split-add-row');
+        rows.forEach(r => {
+          r.querySelector('.split-remove-row-btn').style.display = rows.length > 1 ? '' : 'none';
+        });
+      };
+
+      rowsContainer.querySelectorAll('.split-add-row').forEach(wireRemove);
+
+      addBtn.addEventListener('click', () => {
+        const newRow = rowsContainer.querySelector('.split-add-row').cloneNode(true);
+        newRow.querySelector('input[name="strategy_group"]').value = '';
+        wireRemove(newRow);
+        rowsContainer.appendChild(newRow);
+        updateRemoveVisibility();
+        newRow.querySelector('input[name="strategy_group"]').focus();
+      });
+    });
+  </script>
+  {% else %}
+  <p class="empty">No open positions yet. <a href="/trades/new">Log a trade</a>.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

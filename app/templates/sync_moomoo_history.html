@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}Import Moomoo History{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Import Trade History from Moomoo</h2>
+  <a href="/trades"><button type="button">Back to Trades</button></a>
+</div>
+
+<p class="muted">
+  Reconstructed from your filled orders (walking back in 360-day windows, Moomoo's max per request).
+  Each row is one realized close: a position opens on the first fill, and every closing fill after
+  that — partial or full — gets its own row using the quantity-weighted average entry price of
+  whatever was open at that moment. No stop price is known for these, so R-multiple stays blank.
+  Rows that already look logged (same symbol, entry date, exit date, <em>and</em> quantity) show as
+  skip. Rows matching an existing entry/exit date but a <strong>different</strong> quantity are
+  flagged as a conflict rather than silently overwritten — almost always a legacy row from before
+  partial closes were tracked correctly, lumping a whole position into one oversized row. Checking
+  a conflict row deletes the old one and replaces it with the corrected split; left unchecked, the
+  old row stays as-is.
+</p>
+
+{% if error %}
+<div class="section">
+  <p style="color: var(--neg)">Couldn't fetch history: {{ error }}</p>
+  <p class="muted">Make sure OpenD is running and logged in, then retry.</p>
+</div>
+{% else %}
+
+{% if orphans %}
+<div class="section">
+  <h3>Closing fills with no known entry</h3>
+  <p class="muted">
+    These closed with no matching opening fill anywhere in the fetched history — usually an old
+    position from before Moomoo's retained deal history, something transferred in, or a corporate
+    action that never generated a normal buy/sell fill. They're skipped from the import above rather
+    than silently dropped; log them yourself if you know the real entry price/date (from your own
+    records), or leave them out if you don't.
+  </p>
+  <table>
+    <thead><tr><th>Symbol</th><th>Implied Side</th><th>Qty</th><th>Exit</th><th>Proceeds</th><th></th></tr></thead>
+    <tbody>
+      {% for o in orphans %}
+      <tr>
+        <td>{{ o.symbol|ticker }}</td>
+        <td>{{ o.inferred_side }}</td>
+        <td>{{ o.quantity }}</td>
+        <td>{{ o.exit_price|money }} <span class="muted">{{ o.exit_date }}</span></td>
+        <td>{{ o.proceeds|money }}</td>
+        <td>
+          <a href="/trades/new?asset_class=stock&symbol={{ o.symbol }}&side={{ o.inferred_side }}&quantity={{ o.quantity }}&notes={{ ('Closed via broker on ' ~ o.exit_date ~ ' at ' ~ o.exit_price ~ ' (' ~ o.proceeds|money ~ ' proceeds). Fill in the real entry price/date above, then close this trade with those exact numbers.')|urlencode }}">
+            <button type="button">Log this trade</button>
+          </a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if not diff %}
+<p class="empty">No historical fills found.</p>
+{% else %}
+<form method="post" action="/sync/moomoo/history/apply">
+  <div class="section">
+    <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th></th><th>Symbol</th><th>Side</th><th>Qty</th>
+          <th>Entry</th><th>Exit</th><th>Fees</th><th>Action</th><th>Replaces</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in diff %}
+        <tr>
+          <td>
+            {% if row.action == 'import' %}
+            <input type="checkbox" name="rows" value="{{ row.row_json }}" checked>
+            {% elif row.action == 'conflict' %}
+            <input type="checkbox" name="rows" value="{{ row.row_json }}">
+            {% else %}
+            <input type="checkbox" disabled>
+            {% endif %}
+          </td>
+          <td>{{ row.symbol|ticker }}</td>
+          <td>{{ row.side }}</td>
+          <td>{{ row.quantity }}</td>
+          <td>{{ row.entry_price|money }} <span class="muted">{{ row.entry_date }}</span></td>
+          <td>{{ row.exit_price|money }} <span class="muted">{{ row.exit_date }}</span></td>
+          <td>{{ row.fees|money }}</td>
+          <td>
+            {% if row.action == 'import' %}
+            <span class="badge open">import</span>
+            {% elif row.action == 'conflict' %}
+            <span class="badge stale">conflict — review</span>
+            {% else %}
+            <span class="badge closed">{{ row.action }}</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.action == 'conflict' %}
+            <span class="muted">was {{ row.conflicting_quantity }} @ {{ row.conflicting_entry_price|money }} / {{ row.conflicting_exit_price|money }}</span>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </div>
+  <button type="submit">Import Checked Trades</button>
+</form>
+{% endif %}
+
+{% endif %}
+
+{% endblock %}

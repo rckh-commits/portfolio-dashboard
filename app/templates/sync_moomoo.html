@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Sync from Moomoo{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Sync from Moomoo</h2>
+  <a href="/trades"><button type="button">Back to Trades</button></a>
+</div>
+
+<p class="muted">
+  Pulled from your current Moomoo positions (symbol, side, quantity, average cost). Stop price,
+  target price, and setup tag aren't broker data, so new rows are created blank &mdash; fill
+  those in afterward. Entry date defaults to today since Moomoo's position query doesn't return
+  the original purchase date; edit it if you know the real date. Futures positions aren't
+  covered yet. Trades no longer at the broker at all are flagged to close, with the real exit
+  price pulled from recent deal history where possible &mdash; double-check any row marked
+  "no recent fill found" before applying.
+</p>
+
+{% if error %}
+<div class="section">
+  <p style="color: var(--neg)">Couldn't reach Moomoo: {{ error }}</p>
+  <p class="muted">Make sure OpenD is running and logged in, then retry.</p>
+</div>
+{% elif not diff %}
+<p class="empty">No positions found in your Moomoo account.</p>
+{% else %}
+<form method="post" action="/sync/moomoo/apply">
+  <div class="section">
+    <table>
+      <thead>
+        <tr>
+          <th></th><th>Symbol</th><th>Name</th><th>Class</th><th>Side</th>
+          <th>Qty</th><th>Avg Cost</th><th>Action</th><th>Exit</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in diff %}
+        <tr>
+          <td>
+            {% if row.action != 'unchanged' %}
+            <input type="checkbox" name="rows" value="{{ row.row_json }}" checked>
+            {% else %}
+            <input type="checkbox" disabled>
+            {% endif %}
+          </td>
+          <td>{{ row.symbol|ticker }}</td>
+          <td>{{ row.name }}</td>
+          <td>{{ row.asset_class }}</td>
+          <td>{{ row.side }}</td>
+          <td>{{ row.quantity }}</td>
+          <td>{{ row.entry_price|money }}</td>
+          <td>
+            {% if row.action == 'create' %}
+            <span class="badge open">new</span>
+            {% elif row.action == 'update' %}
+            <span class="badge stale">update (was {{ row.existing_quantity }} @ {{ row.existing_entry_price|money }})</span>
+            {% elif row.action == 'close' %}
+            <span class="badge stale">no longer at broker — close</span>
+            {% else %}
+            <span class="badge closed">unchanged</span>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.action == 'close' %}
+              {{ row.exit_price|money }} · {{ row.exit_date }}
+              {% if not row.exit_is_confirmed %}<span class="badge stale">no recent fill found — verify</span>{% endif %}
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <button type="submit">Apply Sync</button>
+</form>
+{% endif %}
+
+{% endblock %}

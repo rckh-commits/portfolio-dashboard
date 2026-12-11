@@ -1,0 +1,406 @@
+//@version=5
+indicator("Swing Setups Auto (SL/TP + size)", shorttitle="Swing Auto", overlay=true, max_bars_back=300, max_lines_count=300, max_labels_count=300)
+
+// =============================================================================
+// AUTOMATIC version: finds setups that meet your swing rules and, when one
+// confirms, draws the entry, stop loss, three take-profit levels and the number
+// of shares for the dollar amount you are willing to risk. Mirrors the
+// dashboard's swing_scanner.py. Works on 1H, 4H and daily charts (same rules,
+// same bar counts on each). The click-to-size version is the other file.
+//
+// How a setup is found:
+//   Bias        market trend: index closed below its 50D MA for MORE than 5
+//               sessions = bearish. Stock: 3+ daily closes above the daily 20D
+//               EMA = long, below = short. Longs only in a non-bearish market,
+//               shorts only in a bearish one (toggle in inputs).
+//   Levels      swing highs/lows, unfilled 10%+ daily gaps, daily 20D EMA.
+//   Break       long: bounce off support and 3 closes above, or a close more
+//               than 1% through resistance. Short: mirror. Within the last 10
+//               bars, and shown once, on the bar that first qualifies.
+//   Quality     2 of 3 must be met: the break, volume above the previous 4
+//               candles, engulfing/hammer candle.
+//
+// Entry, exit and size:
+//   Entry   close of the confirming bar
+//   Stop    long: broken level - ATR(14); short: broken level + ATR (chart timeframe; switchable to daily)
+//   TP      40% at 1:2, 30% at 1:3, 30% at 1:4 (risk = |entry - stop|)
+//   Shares  risk $ / |entry - stop|, rounded down (setups where that is under
+//           1 share, or where risk is over 8% of price, are skipped)
+//
+// Not included: trendline rules, triangle patterns. An indicator cannot place
+// orders; the alert() below only sends the levels as a message (choose "Any
+// alert() function call" when creating the alert).
+// =============================================================================
+
+// ------------------------------- inputs --------------------------------------
+G_MKT = "Market and bias"
+mktSym   = input.symbol("SPY", "Market index", group = G_MKT)
+bearDays = input.int(5, "Bearish if closed below 50D MA for MORE than N sessions", minval = 1, group = G_MKT)
+emaDays  = input.int(3, "Consecutive daily closes above/below 20D EMA", minval = 1, group = G_MKT)
+reqMkt   = input.bool(true, "Only take setups in line with the market trend", group = G_MKT)
+
+G_LVL = "Levels"
+swingN     = input.int(3, "Swing high/low: bars each side", minval = 1, group = G_LVL)
+clusterPct = input.float(0.5, "Merge swing points within %", minval = 0.05, step = 0.05, group = G_LVL) / 100.0
+gapMinPct  = input.float(10.0, "Gap level: minimum gap %", minval = 1.0, step = 0.5, group = G_LVL) / 100.0
+rangePct   = input.float(8.0, "Only use levels within % of price", minval = 1.0, step = 0.5, group = G_LVL) / 100.0
+maxPoints  = input.int(60, "Max swing points kept", minval = 10, maxval = 200, group = G_LVL)
+lookBars   = input.int(200, "Ignore swing points older than N bars", minval = 20, group = G_LVL)
+
+G_BRK = "Break, volume, candle"
+confirmBars = input.int(3, "Consecutive closes to confirm", minval = 1, group = G_BRK)
+breakMin    = input.float(1.0, "A break must clear the level by more than %", minval = 0.0, step = 0.1, group = G_BRK) / 100.0
+maxAge      = input.int(10, "Break must be within the last N bars", minval = 3, maxval = 30, group = G_BRK)
+touchTol    = input.float(1.5, "Bounce/rejection: level touched within %", minval = 0.1, step = 0.1, group = G_BRK) / 100.0
+touchLook   = input.int(5, "...during the N bars before the streak began", minval = 1, maxval = 20, group = G_BRK)
+volN        = input.int(4, "Breakout volume must beat the previous N candles", minval = 1, maxval = 10, group = G_BRK)
+
+G_EXIT = "Stop loss, take profit, size"
+riskAmt    = input.float(500.0, "Amount I am willing to risk per trade ($)", minval = 1.0, group = G_EXIT)
+atrLen     = input.int(14, "ATR length", minval = 1, group = G_EXIT)
+atrTf = input.string("Chart timeframe", "ATR timeframe", options = ["Chart timeframe", "Daily"], tooltip = "Chart timeframe: the stop distance follows whatever timeframe the chart is on, so it changes when you change timeframe. Daily: always the daily ATR, whatever the chart timeframe.", group = G_EXIT)
+tpF1       = input.float(40.0, "TP1: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR1       = input.float(2.0, "TP1: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+tpF2       = input.float(30.0, "TP2: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR2       = input.float(3.0, "TP2: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+tpF3       = input.float(30.0, "TP3: % of position", minval = 0.0, maxval = 100.0, group = G_EXIT)
+tpR3       = input.float(4.0, "TP3: reward:risk", minval = 0.5, step = 0.5, group = G_EXIT)
+maxRiskPx  = input.float(8.0, "Skip setups when risk is over % of price", minval = 0.5, step = 0.5, group = G_EXIT) / 100.0
+lineLen    = input.int(20, "Draw the levels for N bars", minval = 5, maxval = 200, group = G_EXIT)
+keepSetups = input.int(1, "Show levels for the latest N setups (older ones keep only a marker)", minval = 1, maxval = 10, group = G_EXIT)
+markHistory = input.bool(true, "Mark every setup with a small arrow", group = G_EXIT)
+cooldown   = input.int(10, "Minimum bars between setups", minval = 0, group = G_EXIT)
+
+if timeframe.in_seconds() > 86400
+    runtime.error("Use a chart timeframe of 1 day or lower. The rules are written for 1H, 4H and daily charts.")
+
+// Level storage. Declared before the helper functions that use it: Pine
+// functions can only see globals declared above them.
+var float[] ptPrice = array.new_float(0)
+var int[] ptType = array.new_int(0)
+var int[] ptBar = array.new_int(0)
+var float[] lvlPrice = array.new_float(0)
+var int[] lvlMask = array.new_int(0)
+var string[] lvlName = array.new_string(0)
+var float[] candP = array.new_float(0)
+var int[] candM = array.new_int(0)
+var float[] candPrev = array.new_float(0)
+var string[] candName = array.new_string(0)
+var line[] setupLines = array.new_line(0)
+var label[] setupLabels = array.new_label(0)
+
+// ------------------------------- helpers -------------------------------------
+// Consecutive closes (ending `o` bars back) beyond `price`. Capped at maxAge + 1,
+// which already fails every "within maxAge" test.
+f_streak(float price, bool above, int o) =>
+    int n = 0
+    for i = 0 to maxAge
+        float c = close[o + i]
+        if na(c)
+            break
+        if (above and c > price) or ((not above) and c < price)
+            n += 1
+        else
+            break
+    n
+
+// Did price trade within touchTol of the level in the bars right before the
+// streak began? fromBelow = a support bounce (lows), else a rejection (highs).
+f_touched(float price, int streak, int o, bool fromBelow) =>
+    bool hit = false
+    // Pine evaluates function calls inside `and` chains even when an earlier
+    // condition is false, so this can be reached with streak 0 -- which would
+    // make the offset below negative and stop the script. Guard it here.
+    if streak >= 1
+        for j = 0 to touchLook
+            int off = o + streak - 1 + j
+            float lo = low[off]
+            float hi = high[off]
+            if (not na(lo)) and (not na(hi))
+                if fromBelow and lo <= price * (1.0 + touchTol)
+                    hit := true
+                if (not fromBelow) and hi >= price * (1.0 - touchTol)
+                    hit := true
+    hit
+
+// The break rules as of `o` bars ago. Returns [kind, streak]; kind:
+// 0 none, 1 support bounce (long), 2 resistance break (long),
+// 3 support break (short), 4 resistance rejection (short).
+// mask: 1 = support, 2 = resistance, 3 = both (20D EMA, mixed swing levels).
+f_cond(float price, int mask, bool isLong, int o) =>
+    int kind = 0
+    int outStreak = 0
+    bool sup = mask == 1 or mask == 3
+    bool res = mask == 2 or mask == 3
+    float pct = (close[o] - price) / price
+    if isLong and sup
+        int s = f_streak(price, true, o)
+        if s >= confirmBars and s <= maxAge
+            if f_touched(price, s, o, true)
+                kind := 1
+                outStreak := s
+    if kind == 0 and isLong and res and pct > breakMin
+        int s = f_streak(price, true, o)
+        if s >= 1 and s <= maxAge
+            kind := 2
+            outStreak := s
+    if kind == 0 and (not isLong) and sup and pct < -breakMin
+        int s = f_streak(price, false, o)
+        if s >= confirmBars and s <= maxAge
+            kind := 3
+            outStreak := s
+    if kind == 0 and (not isLong) and res
+        int s = f_streak(price, false, o)
+        if s >= confirmBars and s <= maxAge
+            if f_touched(price, s, o, false)
+                kind := 4
+                outStreak := s
+    [kind, outStreak]
+
+f_engulf(int o, bool bullish) =>
+    float pBody = math.abs(close[o + 1] - open[o + 1])
+    bool ok = false
+    if (not na(pBody)) and pBody > 0
+        if bullish
+            ok := close[o] > open[o] and close[o] >= open[o + 1] and open[o] <= close[o + 1]
+        else
+            ok := close[o] < open[o] and open[o] >= close[o + 1] and close[o] <= open[o + 1]
+    ok
+
+f_hammer(int o, bool bullish) =>
+    float rng = high[o] - low[o]
+    float body = math.abs(close[o] - open[o])
+    float upper = high[o] - math.max(close[o], open[o])
+    float lower = math.min(close[o], open[o]) - low[o]
+    bool ok = false
+    if rng > 0
+        if bullish
+            ok := lower >= body * 2 and upper <= body * 0.5 and body / rng <= 0.35
+        else
+            ok := upper >= body * 2 and lower <= body * 0.5 and body / rng <= 0.35
+    ok
+
+// Daily-series context: 20D EMA, ATR, consecutive closes above/below the EMA,
+// and the latest gap of gapMinPct+ that no bar since has traded back through
+// (up gap -> support at the prior close; down gap -> resistance there).
+f_dailyCtx() =>
+    float e = ta.ema(close, 20)
+    float a = ta.atr(atrLen)
+    int above = nz(ta.barssince(not (close > e)), 9999)
+    int below = nz(ta.barssince(not (close < e)), 9999)
+    var float gl = na
+    var int gd = 0
+    float prevC = close[1]
+    float g = (open - prevC) / prevC
+    if (not na(g)) and math.abs(g) >= gapMinPct
+        gl := prevC
+        gd := g > 0 ? 1 : -1
+    if (not na(gl)) and low <= gl and gl <= high
+        gl := na
+        gd := 0
+    [e, a, above, below, gl, gd]
+
+// Market trend: consecutive closes below the 50D MA.
+f_mkt() =>
+    float s50 = ta.sma(close, 50)
+    int below = nz(ta.barssince(not (close < s50)), 9999)
+    below
+
+f_pushLevel(float p, bool hasH, bool hasL, int cnt) =>
+    int m = hasH and hasL ? 3 : (hasH ? 2 : 1)
+    string nm = (hasH and hasL ? "S/R" : (hasH ? "resistance" : "support")) + " x" + str.tostring(cnt)
+    array.push(lvlPrice, p)
+    array.push(lvlMask, m)
+    array.push(lvlName, nm)
+
+// ------------------------------- data ----------------------------------------
+[dEma, dAtr, dAbove, dBelow, gapLvl, gapDir] = request.security(syminfo.tickerid, "D", f_dailyCtx(), lookahead = barmerge.lookahead_off)
+// ATR for the stop. Follows the chart timeframe by default, so changing the
+// timeframe changes the stop; "Daily" keeps the daily ATR on any chart.
+float chartAtr = ta.atr(atrLen)
+float useAtr = atrTf == "Daily" ? dAtr : chartAtr
+string atrLbl = atrTf == "Daily" ? "Daily ATR(" + str.tostring(atrLen) + ")" : "ATR(" + str.tostring(atrLen) + ") " + timeframe.period
+mBelow = request.security(mktSym, "D", f_mkt(), lookahead = barmerge.lookahead_off)
+
+bool mktBear = mBelow > bearDays
+bool sideLong = dAbove >= emaDays and ((not reqMkt) or (not mktBear))
+bool sideShort = dBelow >= emaDays and ((not reqMkt) or mktBear)
+
+// ------------------------------- levels --------------------------------------
+float ph = ta.pivothigh(high, swingN, swingN)
+float pl = ta.pivotlow(low, swingN, swingN)
+bool newPivot = false
+if not na(ph)
+    array.push(ptPrice, ph)
+    array.push(ptType, 1)
+    array.push(ptBar, bar_index - swingN)
+    newPivot := true
+if not na(pl)
+    array.push(ptPrice, pl)
+    array.push(ptType, -1)
+    array.push(ptBar, bar_index - swingN)
+    newPivot := true
+while array.size(ptPrice) > maxPoints
+    array.shift(ptPrice)
+    array.shift(ptType)
+    array.shift(ptBar)
+
+// Cluster nearby swing points into single levels (rebuilt only on a new pivot).
+if newPivot
+    array.clear(lvlPrice)
+    array.clear(lvlMask)
+    array.clear(lvlName)
+    float[] fp = array.new_float(0)
+    int[] ft = array.new_int(0)
+    for i = 0 to array.size(ptPrice) - 1
+        if bar_index - array.get(ptBar, i) <= lookBars
+            array.push(fp, array.get(ptPrice, i))
+            array.push(ft, array.get(ptType, i))
+    int nfp = array.size(fp)
+    if nfp > 0
+        int[] order = array.sort_indices(fp)
+        float csum = 0.0
+        int ccnt = 0
+        bool cH = false
+        bool cL = false
+        float lastP = na
+        for k = 0 to nfp - 1
+            int ix = array.get(order, k)
+            float p = array.get(fp, ix)
+            int t = array.get(ft, ix)
+            if ccnt > 0 and math.abs(p - lastP) / lastP <= clusterPct
+                csum += p
+                ccnt += 1
+            else
+                if ccnt > 0
+                    f_pushLevel(csum / ccnt, cH, cL, ccnt)
+                csum := p
+                ccnt := 1
+                cH := false
+                cL := false
+            lastP := p
+            if t > 0
+                cH := true
+            else
+                cL := true
+        f_pushLevel(csum / ccnt, cH, cL, ccnt)
+
+// Candidates this bar: swing levels + latest unfilled gap + daily 20D EMA.
+// candPrev holds the same level one bar earlier, so a break counts only on the
+// first bar it becomes true (otherwise it would re-fire for ten bars).
+array.clear(candP)
+array.clear(candM)
+array.clear(candPrev)
+array.clear(candName)
+int nlv = array.size(lvlPrice)
+if nlv > 0
+    for i = 0 to nlv - 1
+        array.push(candP, array.get(lvlPrice, i))
+        array.push(candM, array.get(lvlMask, i))
+        array.push(candPrev, array.get(lvlPrice, i))
+        array.push(candName, array.get(lvlName, i))
+if not na(gapLvl)
+    array.push(candP, gapLvl)
+    array.push(candM, gapDir > 0 ? 1 : 2)
+    array.push(candPrev, gapLvl[1])
+    array.push(candName, gapDir > 0 ? "up gap support" : "down gap resistance")
+if not na(dEma)
+    array.push(candP, dEma)
+    array.push(candM, 3)
+    array.push(candPrev, dEma[1])
+    array.push(candName, "20D EMA")
+
+// ------------------------------- setup -> entry / SL / TP / size --------------
+var int lastSigBar = -100000
+bool longSignal = false
+bool shortSignal = false
+string sigText = ""
+
+bool canScan = barstate.isconfirmed and (sideLong or sideShort) and (bar_index - lastSigBar > cooldown)
+if canScan
+    bool isLong = sideLong
+    int bestKind = 0
+    int bestStreak = 0
+    float bestPrice = na
+    string bestName = ""
+    int nc = array.size(candP)
+    if nc > 0
+        for k = 0 to nc - 1
+            float lp = array.get(candP, k)
+            if math.abs(lp - close) / close <= rangePct
+                [k0, s0] = f_cond(lp, array.get(candM, k), isLong, 0)
+                if k0 > 0
+                    int k1 = 0
+                    float pp = array.get(candPrev, k)
+                    if not na(pp)
+                        [kk, ss] = f_cond(pp, array.get(candM, k), isLong, 1)
+                        k1 := kk
+                    if k1 == 0 and s0 > bestStreak
+                        bestKind := k0
+                        bestStreak := s0
+                        bestPrice := lp
+                        bestName := array.get(candName, k)
+    if bestKind > 0 and (not na(useAtr))
+        // The breakout candle is the first close of the streak.
+        int bo = bestStreak - 1
+        float v0 = volume[bo]
+        float vSum = 0.0
+        bool vAll = not na(v0)
+        for j = 1 to volN
+            float vj = volume[bo + j]
+            if na(vj)
+                vAll := false
+            else
+                vSum += vj
+                if not (v0 > vj)
+                    vAll := false
+        float vAvg = vSum / volN
+        bool volOK = vAll and vAvg > 0
+        bool candleOK = f_engulf(bo, isLong) or f_hammer(bo, isLong)
+        // The break is always one condition; a setup needs two of the three.
+        int met = 1 + (volOK ? 1 : 0) + (candleOK ? 1 : 0)
+        if met >= 2
+            float stopP = isLong ? bestPrice - useAtr : bestPrice + useAtr
+            bool stopOk = isLong ? stopP < close : stopP > close
+            float risk = math.abs(close - stopP)
+            float shares = risk > 0 ? math.floor(riskAmt / risk) : 0.0
+            if stopOk and shares >= 1 and risk / close <= maxRiskPx
+                float sgn = isLong ? 1.0 : -1.0
+                float tp1P = close + sgn * risk * tpR1
+                float tp2P = close + sgn * risk * tpR2
+                float tp3P = close + sgn * risk * tpR3
+                float sh1 = math.floor(shares * tpF1 / 100.0)
+                float sh2 = math.floor(shares * tpF2 / 100.0)
+                float sh3 = shares - sh1 - sh2
+                lastSigBar := bar_index
+                longSignal := isLong
+                shortSignal := not isLong
+                int x2 = bar_index + lineLen
+                color cSl = color.new(color.red, 5)
+                color cTp = color.new(color.teal, 5)
+                color cEn = color.new(color.gray, 10)
+                string verb = isLong ? "BUY " : "SELL SHORT "
+                // Only the latest keepSetups setups keep their levels on the chart;
+                // older ones are deleted (their markers stay). Drawing all of
+                // history, five lines and five labels each, buried the chart.
+                array.push(setupLines, line.new(bar_index, close, x2, close, color = cEn, style = line.style_dotted))
+                array.push(setupLines, line.new(bar_index, stopP, x2, stopP, color = cSl, width = 2))
+                array.push(setupLines, line.new(bar_index, tp1P, x2, tp1P, color = cTp))
+                array.push(setupLines, line.new(bar_index, tp2P, x2, tp2P, color = cTp))
+                array.push(setupLines, line.new(bar_index, tp3P, x2, tp3P, color = cTp))
+                array.push(setupLabels, label.new(x2, close, (isLong ? "LONG " : "SHORT ") + str.tostring(close, format.mintick) + " " + verb + str.tostring(shares, "#") + " sh", style = label.style_label_left, color = cEn, textcolor = color.white, size = size.tiny))
+                array.push(setupLabels, label.new(x2, stopP, "SL " + str.tostring(stopP, format.mintick) + "  $" + str.tostring(shares * risk, "#") + " risk", style = label.style_label_left, color = cSl, textcolor = color.white, size = size.tiny))
+                array.push(setupLabels, label.new(x2, tp1P, "TP1 " + str.tostring(tp1P, format.mintick) + "  " + str.tostring(sh1, "#") + " sh", style = label.style_label_left, color = cTp, textcolor = color.white, size = size.tiny))
+                array.push(setupLabels, label.new(x2, tp2P, "TP2 " + str.tostring(tp2P, format.mintick) + "  " + str.tostring(sh2, "#") + " sh", style = label.style_label_left, color = cTp, textcolor = color.white, size = size.tiny))
+                array.push(setupLabels, label.new(x2, tp3P, "TP3 " + str.tostring(tp3P, format.mintick) + "  " + str.tostring(sh3, "#") + " sh", style = label.style_label_left, color = cTp, textcolor = color.white, size = size.tiny))
+                while array.size(setupLines) > keepSetups * 5
+                    line.delete(array.shift(setupLines))
+                while array.size(setupLabels) > keepSetups * 5
+                    label.delete(array.shift(setupLabels))
+                sigText := syminfo.ticker + " " + timeframe.period + (isLong ? " LONG" : " SHORT") + " | " + verb + str.tostring(shares, "#") + " sh @ " + str.tostring(close, format.mintick) + " | SL " + str.tostring(stopP, format.mintick) + " | TP1 " + str.tostring(tp1P, format.mintick) + " (" + str.tostring(sh1, "#") + ") | TP2 " + str.tostring(tp2P, format.mintick) + " (" + str.tostring(sh2, "#") + ") | TP3 " + str.tostring(tp3P, format.mintick) + " (" + str.tostring(sh3, "#") + ") | broke " + bestName + " @ " + str.tostring(bestPrice, format.mintick)
+
+plotshape(markHistory and longSignal, "Long setup", shape.triangleup, location.belowbar, color.new(color.green, 0), size = size.tiny)
+plotshape(markHistory and shortSignal, "Short setup", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.tiny)
+
+if longSignal or shortSignal
+    alert(sigText, alert.freq_once_per_bar_close)

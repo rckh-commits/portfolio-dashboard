@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Portfolio Dashboard Showcase</title>
+<style>:root {
+  --bg: #0a0b0d;
+  --surface: #131519;
+  --surface-raised: #1a1d23;
+  --border: #262a33;
+  --text: #e8e9ec;
+  --muted: #7d8493;
+  --accent: #ff5a1f;
+  --accent-dim: #b8471c;
+  --pos: #2ee08a;
+  --neg: #ff4d5e;
+  --warn: #f5c518;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: var(--mono);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 1.75rem;
+  padding: 0.85rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.topnav .brand {
+  font-weight: 700;
+  margin-right: 1rem;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+.topnav .brand::before { content: "// "; color: var(--muted); }
+
+.topnav a {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.topnav a::before { content: "["; color: var(--border); }
+.topnav a::after { content: "]"; color: var(--border); }
+
+.topnav a:hover {
+  color: var(--accent);
+}
+
+.topnav-search {
+  display: flex;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.topnav-search input {
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  padding: 0.35rem 0.6rem;
+  width: 10rem;
+}
+
+.topnav-search button {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+}
+
+.topnav-search button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.container {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+h2, h3 {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  font-size: 1.05rem;
+}
+h2 { font-size: 1.2rem; }
+
+.card-row {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+
+.stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent);
+  border-radius: 4px;
+  padding: 1rem 1.25rem;
+  min-width: 140px;
+  flex: 1;
+}
+
+.stat-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stat-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  margin-top: 0.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.section {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1.25rem;
+  margin-bottom: 1.5rem;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+@media (max-width: 800px) {
+  .two-col { grid-template-columns: 1fr; }
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+
+th, td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+
+th {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+tbody tr:hover {
+  background: var(--surface-raised);
+}
+
+.pos { color: var(--pos); }
+.neg { color: var(--neg); }
+.warn { color: var(--warn); }
+.muted { color: var(--muted); font-size: 0.85rem; }
+.empty { color: var(--muted); }
+
+.verdict-pill {
+  display: inline-block;
+  padding: 0.3rem 0.9rem;
+  border-radius: 3px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.85rem;
+}
+.verdict-pill.green { background: rgba(46, 224, 138, 0.15); color: var(--pos); }
+.verdict-pill.yellow { background: rgba(245, 197, 24, 0.15); color: var(--warn); }
+.verdict-pill.red { background: rgba(255, 77, 94, 0.15); color: var(--neg); }
+
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 3px;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  background: var(--border);
+}
+.badge.open { background: rgba(46, 224, 138, 0.15); color: var(--pos); }
+.badge.closed { background: var(--border); color: var(--muted); }
+.badge.stale { background: rgba(255, 90, 31, 0.18); color: var(--accent); margin-left: 0.4rem; }
+
+.split-mini-table { width: auto; margin: 0.3rem 0; }
+.split-mini-table td { padding: 0.15rem 0.4rem; border: none; font-size: 0.82rem; }
+
+button, .stacked-form input, .stacked-form select, .stacked-form textarea, .inline-form input {
+  font-family: inherit;
+  font-size: 0.87rem;
+}
+
+button {
+  background: var(--accent);
+  color: #17110d;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  font-size: 0.78rem;
+  border: none;
+  border-radius: 3px;
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+}
+
+button.danger {
+  background: var(--neg);
+  color: #1a0a0c;
+}
+
+button:hover { opacity: 0.85; }
+
+.stacked-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-width: 480px;
+}
+
+.stacked-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+input, select, textarea {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.45rem 0.6rem;
+  color: var(--text);
+  font-family: var(--mono);
+}
+
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.inline-form {
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
+.bulk-toolbar {
+  align-items: center;
+  margin: 0 0 0.8rem 0;
+  padding: 0.5rem 0.7rem;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.bulk-toolbar button:disabled { opacity: 0.4; cursor: default; }
+
+.group-edit-cell { display: flex; align-items: center; gap: 0.35rem; }
+.group-input {
+  font-family: inherit;
+  font-size: 0.85rem;
+  width: 11rem;
+  padding: 0.3rem 0.5rem;
+  background: var(--bg);
+  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+.group-input.dirty { border-color: var(--warn); background: rgba(245, 197, 24, 0.08); }
+.group-save-btn { padding: 0.3rem 0.6rem; font-size: 0.68rem; }
+
+.split-add-rows { display: flex; flex-direction: column; gap: 0.3rem; margin-top: 0.3rem; }
+.split-add-row { display: flex; gap: 0.4rem; align-items: center; }
+.split-add-row input[type="text"] { flex: 1 1 auto; min-width: 0; }
+.split-add-row input[type="number"] { width: 5rem; }
+.split-remove-row-btn { background: transparent; color: var(--muted); padding: 0.2rem 0.5rem; }
+.split-remove-row-btn:hover { color: var(--neg); opacity: 1; }
+.split-add-row-btn { background: transparent; color: var(--accent); border: 1px solid var(--border); }
+
+.filter-row {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  text-transform: uppercase;
+  font-size: 0.8rem;
+  letter-spacing: 0.03em;
+}
+
+.filter-row a {
+  color: var(--muted);
+  text-decoration: none;
+  padding-bottom: 0.2rem;
+}
+
+.filter-row a.active {
+  color: var(--accent);
+  border-bottom: 2px solid var(--accent);
+}
+
+.builder-grid {
+  display: grid;
+  grid-template-columns: 460px 1fr 260px;
+  gap: 1.25rem;
+}
+@media (max-width: 1300px) {
+  .builder-grid { grid-template-columns: 1fr; }
+}
+
+.ticker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.chain-table-wrap {
+  max-height: 560px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.chain-table-wrap table { font-size: 0.78rem; }
+.chain-table-wrap th, .chain-table-wrap td { padding: 0.35rem 0.5rem; text-align: right; }
+.chain-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.chain-table-wrap td.strike-cell {
+  text-align: center;
+  color: var(--muted);
+  font-weight: 700;
+  background: var(--surface);
+}
+.chain-table-wrap tbody tr { cursor: pointer; }
+.chain-table-wrap tr.atm-row td.strike-cell { color: var(--accent); }
+.chain-table-wrap tbody tr:hover td[data-side] { background: var(--surface-raised); }
+.chain-table-wrap td.leg-short { background: rgba(255, 77, 94, 0.22) !important; }
+.chain-table-wrap td.leg-long { background: rgba(46, 224, 138, 0.22) !important; }
+
+.side-buy { color: var(--pos); font-weight: 700; }
+.side-sell { color: var(--neg); font-weight: 700; }
+
+.slider-row {
+  margin-bottom: 0.9rem;
+}
+.slider-row .slider-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.3rem;
+}
+.slider-row .slider-label span.value { color: var(--text); font-weight: 700; }
+
+input[type="range"] {
+  width: 100%;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  padding: 0;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -6px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  border: 2px solid var(--bg);
+}
+input[type="range"]::-moz-range-track {
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+}
+input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  cursor: pointer;
+  border: 2px solid var(--bg);
+}
+
+.builder-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.builder-toolbar select { padding: 0.35rem 0.5rem; font-size: 0.8rem; }
+.builder-toolbar .toggle-group { display: flex; border: 1px solid var(--border); border-radius: 3px; overflow: hidden; }
+.builder-toolbar .toggle-group button {
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 0;
+  font-weight: 600;
+  font-size: 0.68rem;
+  padding: 0.4rem 0.7rem;
+}
+.builder-toolbar .toggle-group button.active { background: var(--accent); color: #17110d; }
+#settingLongBtn.active { background: var(--pos); color: #0a2016; }
+
+.expiry-strip {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding-bottom: 0.6rem;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.expiry-strip button {
+  background: var(--surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.68rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  text-align: center;
+  line-height: 1.4;
+}
+.expiry-strip button div.dte { color: var(--muted); font-size: 0.62rem; text-transform: none; }
+.expiry-strip button.active { border-color: var(--accent); color: var(--accent); background: rgba(255, 90, 31, 0.1); }
+.expiry-strip button.has-short { box-shadow: inset 0 -2px 0 var(--neg); }
+.expiry-strip button.has-long { box-shadow: inset 0 2px 0 var(--pos); }
+
+.chart-marker {
+  position: absolute;
+  bottom: 6px;
+  transform: translateX(-50%);
+  padding: 0.2rem 0.5rem;
+  border-radius: 3px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  cursor: ew-resize;
+  user-select: none;
+  white-space: nowrap;
+  text-align: center;
+  line-height: 1.35;
+  z-index: 5;
+  border: 1px solid;
+}
+.chart-marker div:first-child { font-size: 0.6rem; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.02em; }
+
+.rec-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.6rem;
+}
+.rec-card.best { border-left-color: var(--pos); }
+.rec-card .rec-main { font-size: 0.85rem; }
+.rec-card .rec-main strong { color: var(--text); }
+.rec-card .rec-stats {
+  display: flex;
+  gap: 1rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.rec-card .rec-stats span.value { color: var(--text); font-weight: 700; }
+
+.rec-section { margin-bottom: 1rem; }
+.rec-section h4 { margin: 0 0 0.4rem 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+
+.modeling-strip {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+  min-height: 1.9rem;
+}
+.modeling-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.3rem 0.4rem 0.3rem 0.7rem;
+  border-radius: 3px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  border: 1px solid;
+}
+.modeling-pill.short { background: rgba(255, 77, 94, 0.14); border-color: var(--neg); color: var(--neg); }
+.modeling-pill.long { background: rgba(46, 224, 138, 0.14); border-color: var(--pos); color: var(--pos); }
+.modeling-pill.hedge { background: rgba(59, 130, 246, 0.14); border-color: #3b82f6; color: #3b82f6; }
+.modeling-pill button {
+  background: transparent;
+  border: none;
+  color: inherit;
+  font-weight: 700;
+  padding: 0 0.2rem;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.modeling-pill button:hover { opacity: 1; }
+.remove-leg-btn {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  padding: 0.2rem 0.5rem;
+  font-size: 0.65rem;
+}
+.remove-leg-btn:hover { border-color: var(--neg); color: var(--neg); }
+.chart-marker.short { background: rgba(255, 77, 94, 0.18); border-color: var(--neg); color: var(--neg); }
+.chart-marker.long { background: rgba(46, 224, 138, 0.18); border-color: var(--pos); color: var(--pos); }
+.chart-marker:active { cursor: grabbing; filter: brightness(1.3); }
+
+.greeks-row {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+.greeks-row span.value { color: var(--text); font-weight: 700; margin-left: 0.3rem; }
+
+.allocation-bar {
+  display: flex;
+  height: 10px;
+  border-radius: 2px;
+  overflow: hidden;
+  margin-bottom: 0.75rem;
+}
+
+.allocation-segment { height: 100%; }
+.allocation-stock { background: var(--accent); }
+.allocation-etf { background: #4fc3ff; }
+.allocation-crypto { background: #f5c000; }
+.allocation-forex { background: #b17dff; }
+.allocation-option { background: #ff6fb0; }
+.allocation-future { background: var(--pos); }
+
+.allocation-legend {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 1px;
+  margin-right: 0.4rem;
+}
+
+.journal-list {
+  list-style: none;
+  padding: 0;
+}
+
+.journal-list li {
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.error-row td {
+  color: var(--neg);
+  font-size: 0.8rem;
+}
+
+.group-header-row td {
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border);
+  font-weight: 700;
+}
+.group-header-row .group-toggle {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-size: 0.85rem;
+  padding: 0 0.5rem 0 0;
+  cursor: pointer;
+  font-weight: 700;
+}
+.group-header-row .muted { font-weight: 400; }
+
+.currency-header-row td { font-size: 0.95rem; }
+.type-header-row td {
+  background: var(--bg);
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.type-header-label { padding-left: 1.4rem; }
+
+.sub-header-row td {
+  background: var(--surface-raised);
+  font-weight: 500;
+  font-size: 0.78rem;
+}
+.sub-header-label { padding-left: 2.8rem; }
+
+a { color: var(--accent); }
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.ai-analysis {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  font-size: 0.88rem;
+}
+
+.calc-results td {
+  padding: 0.4rem 0.6rem;
+}
+.calc-results td:first-child {
+  color: var(--muted);
+  text-transform: uppercase;
+  font-size: 0.78rem;
+  letter-spacing: 0.02em;
+}
+.calc-results td:last-child {
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.hero h1{margin:0 0 .5rem} .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}
+.note{border:1px solid var(--border);border-radius:4px;padding:.75rem 1rem;background:var(--surface)}
+</style></head><body>
+<main class="container">
+<div class="section hero">
+  <h1>Portfolio Dashboard + Trading Journal</h1>
+  <p class="muted">A personal, local-first multi-asset portfolio dashboard and trading journal I built and run daily. Python (FastAPI, SQLite, APScheduler, Jinja2), connected to Moomoo OpenD and Tiger Brokers, with SEC EDGAR, CBOE and Yahoo as data sources.</p>
+  <div class="note"><strong>About this page.</strong> It is a static snapshot (taken 2026-12-11) of the part of the app that uses only public market data. The real app also shows my positions, trades and journal, which are private, so they are not included here. No credentials, account numbers or holdings are in this file or in the shared code. Nothing here is investment advice.</div>
+</div>
+<div class="section"><h3>What it does</h3><div class="grid"><div class="stat-card" style="text-align:left"><div class="stat-label">Portfolio + trade journal</div><div style="margin-top:.4rem;line-height:1.5">Open positions with live P/L, allocation by asset class, a trade log and strategy groups. Positions sync from Moomoo (OpenD) and Tiger; closed trades are rebuilt from fill history.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">Wheel tracker</div><div style="margin-top:.4rem;line-height:1.5">FIFO lot accounting for a wheel strategy. Open covered calls are allocated to the cheapest entries first, so you can see which lots are covered and which strike to sell next to be profitable on strike minus entry price. Handles multi-leg roll orders and expiry-vs-assignment settlement.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">Multi-timeframe swing scanner</div><div style="margin-top:.4rem;line-height:1.5">Applies written swing-trading rules (gap, level breaks and bounces, ATR stops, position sizing) to 1-hour, 4-hour and daily charts, and alerts on live setups.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">Insider-cluster alerts, verified</div><div style="margin-top:.4rem;line-height:1.5">Parses SEC Form 4 filings, finds clusters of insiders trading the same name, and checks the filing itself (10b5-1 plans, tax-withholding sales) before alerting, with a plain-English summary.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">Options structuring</div><div style="margin-top:.4rem;line-height:1.5">Gamma exposure and flip level, market-maker ranges, IV term structure, and a multi-leg strategy builder where clicking options adds legs and models the payoff.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">LEAP + call income</div><div style="margin-top:.4rem;line-height:1.5">Watches mega caps for weekly RSI in a set band, then prices the LEAP and 20-delta short call and works out what the premium really covers. Snapshot below.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">Alerts and daily digest</div><div style="margin-top:.4rem;line-height:1.5">Telegram push for alerts, plus a morning checklist: index trend vs moving averages, VIX, recurring-buy triggers, week-ahead calendar.</div></div><div class="stat-card" style="text-align:left"><div class="stat-label">TradingView indicators</div><div style="margin-top:.4rem;line-height:1.5">Pine Script v5: a click-to-size calculator (click entry, enter dollar risk, get ATR stop, three targets and share count, draggable stop) and an auto setup detector.</div></div></div></div>
+<div class="section"><h3>How it is built</h3>
+  <p>Modules are small and single-purpose (<code>wheel_tracker</code>, <code>swing_scanner</code>, <code>insiders</code>, <code>gex</code>, <code>leap</code>, <code>tiger_sync</code>, <code>notify</code>). Broker data is cached locally to stay within API rate limits. Chain data comes from CBOE with an automatic fallback to Moomoo when CBOE blocks requests. Scheduled jobs run through APScheduler, and alerts are deduplicated in SQLite before being pushed. Each feature was checked against live data or against an independent reference (for example, RSI against pandas, and the rebuilt wheel lots against the broker's own position count).</p></div>
+<hr style="border:0;border-top:1px solid var(--border);margin:2rem 0">
+<h2 style="margin-bottom:.25rem">Snapshot: LEAP + call income page (2026-12-11)</h2>
+<p class="muted">Rendered from the live app using delayed market data. Controls are removed in this static copy.</p>
+
+    
+
+<style>
+  .rsi-bar { position: relative; width: 170px; height: 10px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: 2px; }
+  .rsi-band { position: absolute; top: 0; bottom: 0; background: rgba(46, 224, 138, 0.22); }
+  .rsi-dot { position: absolute; top: -3px; width: 4px; height: 14px; margin-left: -2px; background: var(--text); border-radius: 1px; }
+  .rsi-dot.in { background: var(--pos); }
+  .struct-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .struct-grid table td:first-child { color: var(--muted); }
+  .struct-box { border: 1px solid var(--border); border-radius: 4px; padding: 0.75rem 1rem; background: var(--surface); }
+  @media (max-width: 800px) { .struct-grid { grid-template-columns: 1fr; } }
+</style>
+
+<div class="section-header">
+  <h2>LEAP + Call Income</h2>
+  <div style="display:flex; gap:0.5rem;">
+    
+    
+  </div>
+</div>
+
+<p class="muted">
+  Pick a mega cap, wait for its <strong>weekly RSI</strong> to sit between 30 and 45,
+  buy a LEAP 365+ days out (this page picks the one nearest a 0.8 delta), then sell a
+  20-delta call about 30 days out against it. The goal is roughly
+  $500/month of premium. Stopping the short calls when the stock starts running is your call; nothing
+  here automates it. A daily check after the close sends one alert per ticker per week while it stays in the band.
+</p>
+
+
+
+<div class="section">
+  
+</div>
+
+<div class="section">
+  <h3>Watchlist: weekly RSI</h3>
+  <table>
+    <thead>
+      <tr><th>Ticker</th><th>Price</th><th>Weekly RSI</th><th>0 &mdash; 100 (green = 30&ndash;45 band)</th><th>Last week</th><th>Status</th><th></th></tr>
+    </thead>
+    <tbody>
+      
+      <tr>
+        <td><strong>MSFT</strong></td>
+        
+        <td>441.60</td>
+        <td class="pos"><strong>41.3</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 41.3">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot in" style="left: 41.27772687011371%;"></div>
+          </div>
+        </td>
+        <td class="muted">42.9</td>
+        <td class="pos">IN BAND</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>META</strong></td>
+        
+        <td>649.34</td>
+        <td class=""><strong>51.9</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 51.9">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot " style="left: 51.85573783425828%;"></div>
+          </div>
+        </td>
+        <td class="muted">49.3</td>
+        <td class="muted">above band</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>AAPL</strong></td>
+        
+        <td>341.43</td>
+        <td class=""><strong>56.4</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 56.4">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot " style="left: 56.40172085258812%;"></div>
+          </div>
+        </td>
+        <td class="muted">58.6</td>
+        <td class="muted">above band</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>GOOGL</strong></td>
+        
+        <td>271.98</td>
+        <td class="pos"><strong>37.1</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 37.1">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot in" style="left: 37.138573045500046%;"></div>
+          </div>
+        </td>
+        <td class="muted">40.0</td>
+        <td class="pos">IN BAND</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>AMZN</strong></td>
+        
+        <td>249.89</td>
+        <td class=""><strong>49.3</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 49.3">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot " style="left: 49.266995712675175%;"></div>
+          </div>
+        </td>
+        <td class="muted">51.3</td>
+        <td class="muted">above band</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>NVDA</strong></td>
+        
+        <td>125.57</td>
+        <td class="pos"><strong>30.8</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 30.8">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot in" style="left: 30.84130917725747%;"></div>
+          </div>
+        </td>
+        <td class="muted">33.4</td>
+        <td class="pos">IN BAND</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>AVGO</strong></td>
+        
+        <td>322.66</td>
+        <td class=""><strong>45.1</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 45.1">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot " style="left: 45.09290146617742%;"></div>
+          </div>
+        </td>
+        <td class="muted">43.8</td>
+        <td class="muted">above band</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>TSLA</strong></td>
+        
+        <td>347.87</td>
+        <td class=""><strong>45.9</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 45.9">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot " style="left: 45.85453831274996%;"></div>
+          </div>
+        </td>
+        <td class="muted">55.7</td>
+        <td class="muted">above band</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>NFLX</strong></td>
+        
+        <td>59.99</td>
+        <td class="pos"><strong>36.3</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 36.3">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot in" style="left: 36.26301842817341%;"></div>
+          </div>
+        </td>
+        <td class="muted">33.0</td>
+        <td class="pos">IN BAND</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+      <tr>
+        <td><strong>ORCL</strong></td>
+        
+        <td>96.76</td>
+        <td class="pos"><strong>34.3</strong></td>
+        <td>
+          <div class="rsi-bar" title="RSI 34.3">
+            <div class="rsi-band" style="left: 30.0%; width: 15.0%;"></div>
+            <div class="rsi-dot in" style="left: 34.30332387193856%;"></div>
+          </div>
+        </td>
+        <td class="muted">34.5</td>
+        <td class="pos">IN BAND</td>
+        <td><span>structure</span></td>
+        
+      </tr>
+      
+    </tbody>
+  </table>
+  <p class="muted" style="margin-top:0.5rem;">Wilder's 14-period RSI on weekly closes, including the week in progress, so it can move until Friday's close. Bars: Moomoo. </p>
+</div>
+
+
+  
+  <div class="section">
+    <h3>NVDA <span class="muted">spot 125.57</span></h3>
+    
+    <div class="struct-grid">
+      <div class="struct-box">
+        <h4 style="margin-top:0;">Buy the LEAP</h4>
+        <table>
+          <tr><td>Contract</td><td><strong>2027-12-17 &nbsp;95 call</strong> (371 days out)</td></tr>
+          <tr><td>Delta</td><td>0.81</td></tr>
+          <tr><td>Bid / ask</td><td>35.70 / 55.25 (mid 45.48)</td></tr>
+          <tr><td>Cost, 1 contract</td><td><strong>$4,548</strong></td></tr>
+          <tr><td>Time value in the price</td><td>14.91 a share (33% of the price)</td></tr>
+          <tr><td>Decay per month</td><td>about $99</td></tr>
+          <tr><td>Implied vol</td><td>56%</td></tr>
+        </table>
+      </div>
+      <div class="struct-box">
+        <h4 style="margin-top:0;">Sell the call against it</h4>
+        <table>
+          <tr><td>Contract</td><td><strong>2027-01-08 &nbsp;150 call</strong> (28 days out)</td></tr>
+          <tr><td>Delta</td><td>0.19</td></tr>
+          <tr><td>Bid / ask</td><td>1.90 / 2.20 (mid 2.05)</td></tr>
+          <tr><td>Premium, 1 contract</td><td><strong class="pos">$205</strong> at the mid, $190 at the bid</td></tr>
+          <tr><td>Implied vol</td><td>62%</td></tr>
+        </table>
+      </div>
+    </div>
+
+    <div class="card-row" style="margin-top:1rem;">
+      <div class="stat-card" title="Premium from the short call compared with the LEAP's monthly time decay (its theta x 30 days).">
+        <div class="stat-label">Premium vs the LEAP's decay</div>
+        <div class="stat-value pos">2.1x</div>
+        <div class="muted">covers the decay</div>
+      </div>
+      <div class="stat-card" title="The LEAP's purchase price divided by one month of this premium. The LEAP only costs nothing once premium collected adds up to what you paid for it.">
+        <div class="stat-label">Months of premium to repay the LEAP</div>
+        <div class="stat-value">22</div>
+      </div>
+      <div class="stat-card" title="Net cash out on day one: LEAP cost minus the premium from the first call.">
+        <div class="stat-label">Net debit, first month</div>
+        <div class="stat-value">$4,342</div>
+      </div>
+      <div class="stat-card" title="How many LEAP + call pairs it takes to collect the monthly target, and the LEAP money tied up.">
+        <div class="stat-label">$500/month needs</div>
+        <div class="stat-value">3 pairs</div>
+        <div class="muted">$13,642 of LEAPs</div>
+      </div>
+    </div>
+
+    <p class="muted" style="color: var(--warn);">The LEAP&#39;s bid/ask spread is wider than 5% of its price, so a real fill may be worse than the mid.</p>
+    <p class="muted">
+      Premium offsets the LEAP's time decay, not the money you paid for it: the LEAP is only "free" after the premium
+      collected adds up to its cost (the months figure above), and it still loses value if the stock falls. While a call is
+      open, the upside above its strike is capped. Chain data: Moomoo (OpenD) (Moomoo live).
+      <span>Model it in the Strategy Builder</span> &middot; <span>NVDA page</span>
+    </p>
+    
+  </div>
+  
+
+
+
+  
+</main></body></html>

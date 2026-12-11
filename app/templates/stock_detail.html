@@ -1,0 +1,298 @@
+{% extends "base.html" %}
+{% block title %}{{ symbol|ticker }}{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>
+    {{ symbol|ticker }}
+    {% if data.basicinfo %}<span class="muted">{{ data.basicinfo.name }} &middot; {{ data.basicinfo.exchange_type }}</span>{% endif %}
+  </h2>
+  <span style="display:flex; gap:0.5rem;">
+    <a href="/spx-calendar?ticker={{ bare_ticker }}"><button type="button">Options / GEX</button></a>
+    <a href="/compare?a={{ bare_ticker }}"><button type="button">Compare to...</button></a>
+  </span>
+</div>
+
+{% if scan_result %}
+<p class="muted">{{ scan_result }}</p>
+{% endif %}
+
+{% if data.basicinfo %}
+<div class="section">
+  <h3>Overview</h3>
+  <p>Listed {{ data.basicinfo.listing_date }} &middot; lot size {{ data.basicinfo.lot_size }} &middot; {{ data.basicinfo.stock_type }}</p>
+</div>
+{% endif %}
+
+<div class="section">
+  <h3>Analyst Ratios &amp; Forward Guidance</h3>
+  {% if data.analyst and (data.analyst.pe or data.analyst.pb or data.analyst.ps or data.analyst.consensus) %}
+  <div class="card-row">
+    <div class="stat-card" title="Trailing P/E, plus a forward estimate and where it sits vs this stock's own valuation history.">
+      <div class="stat-label">P/E</div>
+      <div class="stat-value">{{ data.analyst.pe.current|money if data.analyst.pe and data.analyst.pe.current is not none else "—" }}</div>
+      <div class="muted" style="font-size:0.7rem;">
+        {% if data.analyst.pe and data.analyst.pe.forward is not none %}fwd {{ data.analyst.pe.forward|money }}{% endif %}
+        {% if data.analyst.pe and data.analyst.pe.percentile is not none %} &middot; {{ data.analyst.pe.percentile|money(0) }}th pctile{% endif %}
+      </div>
+    </div>
+    <div class="stat-card" title="Trailing P/B and where it sits vs this stock's own valuation history.">
+      <div class="stat-label">P/B</div>
+      <div class="stat-value">{{ data.analyst.pb.current|money if data.analyst.pb and data.analyst.pb.current is not none else "—" }}</div>
+      <div class="muted" style="font-size:0.7rem;">{% if data.analyst.pb and data.analyst.pb.percentile is not none %}{{ data.analyst.pb.percentile|money(0) }}th pctile{% endif %}</div>
+    </div>
+    <div class="stat-card" title="Trailing P/S, plus a forward estimate and where it sits vs this stock's own valuation history.">
+      <div class="stat-label">P/S</div>
+      <div class="stat-value">{{ data.analyst.ps.current|money if data.analyst.ps and data.analyst.ps.current is not none else "—" }}</div>
+      <div class="muted" style="font-size:0.7rem;">
+        {% if data.analyst.ps and data.analyst.ps.forward is not none %}fwd {{ data.analyst.ps.forward|money }}{% endif %}
+        {% if data.analyst.ps and data.analyst.ps.percentile is not none %} &middot; {{ data.analyst.ps.percentile|money(0) }}th pctile{% endif %}
+      </div>
+    </div>
+    <div class="stat-card" title="Trailing P/E over trailing 3-year net income CAGR -- not a forward-over-forward PEG (Moomoo has no forward growth-rate estimate to pair with its forward P/E).">
+      <div class="stat-label">PEG</div>
+      <div class="stat-value">{{ peg.value|money if peg else "—" }}</div>
+      <div class="muted" style="font-size:0.7rem;">{% if peg %}vs {{ peg.growth_pct|money(1) }}% 3y NI CAGR{% endif %}</div>
+    </div>
+  </div>
+
+  {% if data.analyst.consensus %}
+  {% set c = data.analyst.consensus %}
+  <div class="card-row" style="margin-top:0.75rem;">
+    <div class="stat-card">
+      <div class="stat-label">Analyst Rating</div>
+      <div class="stat-value">{{ c.rating }}</div>
+      <div class="muted" style="font-size:0.7rem;">{{ c.total }} analysts &middot; {{ c.buy|money(0) }}% buy / {{ c.hold|money(0) }}% hold / {{ c.sell|money(0) }}% sell</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Price Target (avg)</div>
+      <div class="stat-value">{{ c.average|money }}</div>
+      <div class="muted" style="font-size:0.7rem;">range {{ c.lowest|money }}&ndash;{{ c.highest|money }}</div>
+    </div>
+  </div>
+  <p class="muted" style="font-size:0.7rem; margin-top:0.4rem;">Consensus as of {{ c.update_time_str }}.</p>
+  {% endif %}
+  {% else %}
+  <p class="empty">Analyst ratios aren't available for {{ symbol|ticker }} right now -- check that Moomoo OpenD is running.</p>
+  {% endif %}
+</div>
+
+<div class="section">
+  <div class="section-header">
+    <h3>AI Filing Analysis</h3>
+    <form method="post" action="/stock/{{ symbol }}/analyze" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Analyzing... (usually under a minute)';">
+      <button type="submit">{{ "Re-analyze" if analysis else "Analyze" }}</button>
+    </form>
+  </div>
+  {% if analysis %}
+  <p class="muted">Generated {{ analysis.generated_at }}</p>
+  <div class="ai-analysis">{{ analysis.content }}</div>
+  {% if analysis.source_filings %}
+  <p class="muted">Sources:
+    {% for f in analysis.source_filings|from_json %}
+      <a href="{{ f.url }}" target="_blank">{{ f.form }} ({{ f.filing_date }})</a>{% if not loop.last %}, {% endif %}
+    {% endfor %}
+  </p>
+  {% endif %}
+  {% else %}
+  <p class="empty">No analysis yet. Click "Analyze" to pull recent SEC filings (10-K/10-Q/8-K) and summarize headwinds, tailwinds, and cross-company implications.</p>
+  {% endif %}
+</div>
+
+<div class="section">
+  <div class="section-header">
+    <h3>Forensic Earnings Call Analysis</h3>
+    <form method="post" action="/stock/{{ symbol }}/analyze-earnings-call" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Analyzing... (can take up to a few minutes)';">
+      <button type="submit">{{ "Re-analyze" if earnings_analysis else "Analyze" }}</button>
+    </form>
+  </div>
+  {% if earnings_analysis %}
+  <p class="muted">Generated {{ earnings_analysis.generated_at }}</p>
+  <div class="ai-analysis">{{ earnings_analysis.content }}</div>
+  {% set src = earnings_analysis.sources|from_json %}
+  {% if src.current %}
+  <p class="muted">Sources:
+    <a href="{{ src.current.url }}" target="_blank">{{ src.current.quarter_label or src.current.call_date }} (current)</a>{% if src.prior %}, <a href="{{ src.prior.url }}" target="_blank">{{ src.prior.quarter_label or src.prior.call_date }} (prior)</a>{% endif %}
+  </p>
+  {% endif %}
+  {% else %}
+  <p class="empty">No analysis yet. Click "Analyze" to pull the latest earnings call transcript (and prior quarter's, for comparison) from fool.com's free archive and run the forensic analyst prompt.</p>
+  {% endif %}
+</div>
+
+{% for key, label in [("income","Income Statement"),("balance_sheet","Balance Sheet"),("cash_flow","Cash Flow"),("key_metrics","Key Metrics")] %}
+<div class="section">
+  <h3>{{ label }}</h3>
+  {% if statements[key] %}
+  <p class="muted">QoQ / YoY shown under each figure where a matching comparison period exists. Both are matched by actual (year, quarter) label, not by column position -- so they stay correct across the annual "FY" summary column, not just its neighbors.</p>
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr><th>Line Item</th>{% for p in statements[key].period_labels %}<th>{{ p }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for row in statements[key].rows %}
+        <tr>
+          <td>{{ row.label }}</td>
+          {% for v in row['values'] %}
+          {% set c = row.changes[loop.index0] %}
+          <td>
+            {{ v|money if v is not none else "—" }}
+            {% if c.qoq is not none or c.yoy is not none %}
+            <div class="muted" style="font-size:0.68rem; line-height:1.3; white-space:nowrap;">
+              {% if c.qoq is not none %}<span class="{{ 'pos' if c.qoq >= 0 else 'neg' }}">QoQ {{ c.qoq|pct(1) }}</span>{% endif %}
+              {% if c.qoq is not none and c.yoy is not none %}·{% endif %}
+              {% if c.yoy is not none %}<span class="{{ 'pos' if c.yoy >= 0 else 'neg' }}">YoY {{ c.yoy|pct(1) }}</span>{% endif %}
+            </div>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif data.errors[key] %}
+  <p class="empty">Unavailable: {{ data.errors[key] }}</p>
+  {% else %}
+  <p class="empty">No data.</p>
+  {% endif %}
+</div>
+{% endfor %}
+
+<div class="two-col">
+  <div class="section">
+    <div class="section-header">
+      <h3>Insider Transactions (SEC Form 4)</h3>
+      <form method="post" action="/stock/{{ symbol }}/scan-insiders" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Scanning... (~30-60s)';">
+        <button type="submit">Scan Full History</button>
+      </form>
+    </div>
+    {% if insider_history %}
+    <table>
+      <thead><tr><th>Filed</th><th>Insider</th><th>Role</th><th>Code</th><th>Shares</th><th>Price</th><th>Value</th></tr></thead>
+      <tbody>
+        {% for t in insider_history %}
+        <tr>
+          <td class="muted">{{ t.filed_date }}</td>
+          <td>{{ t.owner_name or '—' }}</td>
+          <td class="muted">{{ t.officer_title or ("Director" if t.is_director else "Officer" if t.is_officer else "—") }}</td>
+          <td>{{ t.transaction_code or '—' }}</td>
+          <td>{{ t.shares|money(0) if t.shares is not none else '—' }}</td>
+          <td>{{ t.price|money if t.price is not none else '—' }}</td>
+          <td>{{ t.value|money(0) if t.value is not none else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No material insider transactions captured for this ticker yet. The whole-market scan runs daily at 7:15am ET, or click "Scan Full History" to pull this issuer's SEC filing history directly, right now.</p>
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <div class="section-header">
+      <h3>Congressional Trading (STOCK Act)</h3>
+      <form method="post" action="/stock/{{ symbol }}/scan-congress" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Checking...';">
+        <button type="submit">Check Latest</button>
+      </form>
+    </div>
+    {% if congress_history %}
+    <table>
+      <thead><tr><th>Disclosed</th><th>Member</th><th>Chamber</th><th>Type</th><th>Est. Value</th></tr></thead>
+      <tbody>
+        {% for t in congress_history %}
+        <tr>
+          <td class="muted">{{ t.disclosure_date }}</td>
+          <td>{{ t.member_name or '—' }}</td>
+          <td class="muted">{{ t.chamber|capitalize }}</td>
+          <td>{{ t.type or '—' }}</td>
+          <td>{{ t.amount_mid|money(0) if t.amount_mid is not none else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="empty">No material congressional trades captured for this ticker yet (scan runs daily at 7:20am ET, limited to each chamber's latest ~100 disclosures).</p>
+    {% endif %}
+  </div>
+</div>
+
+<div class="two-col">
+  <div class="section">
+    <h3>Shareholders & Insiders</h3>
+    {% if data.shareholders %}
+      {% if data.shareholders.institutional %}
+      <h4>Institutional Ownership (by Quarter)</h4>
+      <table>
+        <thead><tr><th>Period</th><th>Institutions</th><th>Change</th><th>Holder %</th><th>Change</th></tr></thead>
+        <tbody>
+          {% for h in data.shareholders.institutional[:10] %}
+          <tr>
+            <td>{{ h.period_text or '—' }}</td>
+            <td>{{ h.institution_quantity if h.institution_quantity is defined else '—' }}</td>
+            <td>{{ h.institution_quantity_change if h.institution_quantity_change is defined else '—' }}</td>
+            <td>{{ h.holder_pct|money if h.holder_pct is not none else '—' }}%</td>
+            <td>{{ h.holder_pct_change|money if h.holder_pct_change is not none else '—' }}%</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+      {% if data.shareholders.insiders %}
+      <h4>Recent Insider Trades (Moomoo)</h4>
+      <table>
+        <thead><tr><th>Insider</th><th>Title</th><th>Type</th><th>Shares</th><th>Date</th></tr></thead>
+        <tbody>
+          {% for i in data.shareholders.insiders[:10] %}
+          <tr>
+            <td>{{ i.name or '—' }}</td>
+            <td class="muted">{{ i.title or '—' }}</td>
+            <td>{{ i.transaction_type or '—' }}</td>
+            <td>{{ i.trade_shares if i.trade_shares is defined else '—' }}</td>
+            <td class="muted">{{ i.max_trade_date_str or '—' }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+    {% else %}
+    <p class="empty">{{ data.errors.shareholders or "No data." }}</p>
+    {% endif %}
+  </div>
+
+  <div class="section">
+    <h3>Dividends & Earnings</h3>
+    {% if data.dividends %}
+    <h4>Dividends</h4>
+    <table>
+      <thead><tr><th>Ex-date</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for d in data.dividends[:8] %}
+        <tr><td>{{ d.ex_date or '—' }}</td><td>{{ d.statement or '—' }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if data.earnings_history %}
+    <h4>Earnings History</h4>
+    <table>
+      <thead><tr><th>Period</th><th>Report Date</th><th>Close on Report Day</th></tr></thead>
+      <tbody>
+        {% for e in data.earnings_history[:8] %}
+        <tr>
+          <td>{{ e.period_text or '—' }}</td>
+          <td>{{ e.pub_trading_day_str or '—' }}</td>
+          <td>{{ e.close_price|money if e.close_price is defined else '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+    {% if not data.dividends and not data.earnings_history %}
+    <p class="empty">No data.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}

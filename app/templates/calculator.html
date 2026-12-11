@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Strategy Calculator{% endblock %}
+{% block content %}
+
+<h2>Strategy Calculator</h2>
+<p class="muted">Pure arithmetic, computed instantly as you type. Options priced per-share/per-contract (standard 100-share multiplier applied automatically).</p>
+
+<div class="two-col">
+
+  <div class="section">
+    <h3>Covered Call</h3>
+    <p class="muted">Long stock + short call against it.</p>
+    <form class="stacked-form" onsubmit="return false;">
+      <label>Prefill from an open position
+        <select id="cc_prefill"><option value="">(manual entry)</option></select>
+      </label>
+      <label>Stock cost basis (per share) <input type="number" step="any" id="cc_cost" value="100"></label>
+      <label>Shares owned <input type="number" step="any" id="cc_shares" value="100"></label>
+      <label>Call strike <input type="number" step="any" id="cc_strike" value="110"></label>
+      <label>Premium received (per share) <input type="number" step="any" id="cc_premium" value="2"></label>
+      <label>Days to expiry <input type="number" step="any" id="cc_days" value="30"></label>
+    </form>
+    <table class="calc-results">
+      <tr><td>Breakeven</td><td id="cc_breakeven">—</td></tr>
+      <tr><td>Max profit if called away</td><td id="cc_maxprofit">—</td></tr>
+      <tr><td>Return if called</td><td id="cc_return">—</td></tr>
+      <tr><td>Return if called (annualized)</td><td id="cc_return_ann">—</td></tr>
+      <tr><td>Downside protection</td><td id="cc_protection">—</td></tr>
+    </table>
+  </div>
+
+  <div class="section">
+    <h3>Cash-Secured Put</h3>
+    <p class="muted">Short put, cash set aside to buy shares if assigned.</p>
+    <form class="stacked-form" onsubmit="return false;">
+      <label>Put strike <input type="number" step="any" id="csp_strike" value="95"></label>
+      <label>Premium received (per share) <input type="number" step="any" id="csp_premium" value="2"></label>
+      <label>Contracts <input type="number" step="any" id="csp_contracts" value="1"></label>
+      <label>Days to expiry <input type="number" step="any" id="csp_days" value="30"></label>
+    </form>
+    <table class="calc-results">
+      <tr><td>Cash secured</td><td id="csp_cash">—</td></tr>
+      <tr><td>Breakeven</td><td id="csp_breakeven">—</td></tr>
+      <tr><td>Max profit</td><td id="csp_maxprofit">—</td></tr>
+      <tr><td>Max loss (if assigned, stock &rarr; $0)</td><td id="csp_maxloss">—</td></tr>
+      <tr><td>Return on cash secured</td><td id="csp_return">—</td></tr>
+      <tr><td>Return on cash secured (annualized)</td><td id="csp_return_ann">—</td></tr>
+    </table>
+  </div>
+
+</div>
+
+<script>
+  const positions = {{ positions_json|safe }};
+  const money = (v) => isFinite(v) ? v.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : "—";
+  const pct = (v) => isFinite(v) ? (v * 100).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) + "%" : "—";
+
+  const prefillSelect = document.getElementById('cc_prefill');
+  positions.forEach((p, i) => {
+    const opt = document.createElement('option');
+    opt.value = i;
+    opt.textContent = `${p.symbol} (${p.quantity} sh @ ${p.entry_price.toFixed(2)}, mark ${p.mark ? p.mark.toFixed(2) : '—'})`;
+    prefillSelect.appendChild(opt);
+  });
+  prefillSelect.addEventListener('change', () => {
+    if (prefillSelect.value === "") return;
+    const p = positions[parseInt(prefillSelect.value)];
+    document.getElementById('cc_cost').value = p.entry_price;
+    document.getElementById('cc_shares').value = p.quantity;
+    calcCoveredCall();
+  });
+
+  function calcCoveredCall() {
+    const cost = parseFloat(document.getElementById('cc_cost').value);
+    const shares = parseFloat(document.getElementById('cc_shares').value);
+    const strike = parseFloat(document.getElementById('cc_strike').value);
+    const premium = parseFloat(document.getElementById('cc_premium').value);
+    const days = parseFloat(document.getElementById('cc_days').value);
+
+    const breakeven = cost - premium;
+    const maxProfitPerShare = (strike - cost) + premium;
+    const maxProfitTotal = maxProfitPerShare * shares;
+    const returnIfCalled = maxProfitPerShare / cost;
+    const annualized = returnIfCalled * (365 / days);
+    const protection = premium / cost;
+
+    document.getElementById('cc_breakeven').textContent = money(breakeven);
+    document.getElementById('cc_maxprofit').textContent = money(maxProfitTotal);
+    document.getElementById('cc_return').textContent = pct(returnIfCalled);
+    document.getElementById('cc_return_ann').textContent = pct(annualized);
+    document.getElementById('cc_protection').textContent = pct(protection);
+  }
+
+  function calcCashSecuredPut() {
+    const strike = parseFloat(document.getElementById('csp_strike').value);
+    const premium = parseFloat(document.getElementById('csp_premium').value);
+    const contracts = parseFloat(document.getElementById('csp_contracts').value);
+    const days = parseFloat(document.getElementById('csp_days').value);
+
+    const cashSecured = strike * 100 * contracts;
+    const breakeven = strike - premium;
+    const maxProfit = premium * 100 * contracts;
+    const maxLoss = (strike - premium) * 100 * contracts;
+    const returnOnCash = premium / strike;
+    const annualized = returnOnCash * (365 / days);
+
+    document.getElementById('csp_cash').textContent = money(cashSecured);
+    document.getElementById('csp_breakeven').textContent = money(breakeven);
+    document.getElementById('csp_maxprofit').textContent = money(maxProfit);
+    document.getElementById('csp_maxloss').textContent = money(maxLoss);
+    document.getElementById('csp_return').textContent = pct(returnOnCash);
+    document.getElementById('csp_return_ann').textContent = pct(annualized);
+  }
+
+  document.querySelectorAll('#cc_cost, #cc_shares, #cc_strike, #cc_premium, #cc_days')
+    .forEach(el => el.addEventListener('input', calcCoveredCall));
+  document.querySelectorAll('#csp_strike, #csp_premium, #csp_contracts, #csp_days')
+    .forEach(el => el.addEventListener('input', calcCashSecuredPut));
+
+  calcCoveredCall();
+  calcCashSecuredPut();
+</script>
+
+{% endblock %}

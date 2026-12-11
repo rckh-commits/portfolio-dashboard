@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}{{ trade.symbol|ticker }}{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>{{ trade.symbol|ticker }} <span class="badge {{ trade.status }}">{{ trade.status }}</span></h2>
+  <form method="post" action="/trades/{{ trade.id }}/delete" onsubmit="return confirm('Delete this trade?');">
+    <button type="submit" class="danger">Delete</button>
+  </form>
+</div>
+
+<div class="two-col">
+  <div class="section">
+    <h3>Details</h3>
+    <form method="post" action="/trades/{{ trade.id }}/update" class="stacked-form">
+      <label>Quantity <input type="number" step="any" name="quantity" value="{{ trade.quantity }}" required></label>
+      <label>Entry price <input type="number" step="any" name="entry_price" value="{{ trade.entry_price }}" required></label>
+      <label>Stop price <input type="number" step="any" name="stop_price" value="{{ trade.stop_price or '' }}"></label>
+      <label>Target price <input type="number" step="any" name="target_price" value="{{ trade.target_price or '' }}"></label>
+      <label>Setup tag <input type="text" name="setup_tag" value="{{ trade.setup_tag or '' }}"></label>
+      <label>Strategy group <input type="text" name="strategy_group" value="{{ trade.strategy_group or '' }}" placeholder="e.g. AAPL Covered Call Sep26"></label>
+      <label>Notes <textarea name="notes" rows="3">{{ trade.notes or '' }}</textarea></label>
+      <button type="submit">Save Changes</button>
+    </form>
+
+    <p class="muted">
+      {{ trade.asset_class }} · {{ trade.side }} · entered {{ trade.entry_date }}
+      {% if trade.exit_date %} · exited {{ trade.exit_date }} @ {{ trade.exit_price|money }}{% endif %}
+      {% if trade.r_multiple is not none %} · R = {{ trade.r_multiple|money }}{% endif %}
+      {% if trade.strategy_group %} · group: <a href="/strategies#{{ trade.strategy_group|urlencode }}">{{ trade.strategy_group }}</a>{% endif %}
+    </p>
+  </div>
+
+  {% if trade.status == 'open' %}
+  <div class="section">
+    <h3>Close Trade</h3>
+    <form method="post" action="/trades/{{ trade.id }}/close" class="stacked-form" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Closing & reflecting... (usually under a minute)';">
+      <label>Exit date <input type="date" name="exit_date" required></label>
+      <label>Exit price <input type="number" step="any" name="exit_price" required></label>
+      <label>Mistake tag <input type="text" name="mistake_tag" placeholder="fomo, oversized, moved stop, ..."></label>
+      <label>Notes <textarea name="notes" rows="3" placeholder="Anything to add to the trade notes"></textarea></label>
+      <button type="submit">Close Trade</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+
+{% if trade.status == 'open' %}
+<div class="section" id="allocations">
+  <h3>Split Across Strategy Groups</h3>
+  <p class="muted">
+    Allocate part of this {{ trade.quantity }}-{{ 'contract' if trade.asset_class == 'option' else 'share' }} position to different strategies
+    (e.g. 100 of 400 META shares to one covered call, another 100 to a different one). Whatever's left unallocated stays ungrouped.
+  </p>
+
+  {% if alloc_error %}
+  <p class="empty">{{ alloc_error }}</p>
+  {% endif %}
+
+  {% if allocations %}
+  <table>
+    <thead><tr><th>Strategy Group</th><th>Quantity</th><th></th></tr></thead>
+    <tbody>
+      {% for a in allocations %}
+      <tr>
+        <td><a href="/strategies#{{ a.strategy_group|urlencode }}">{{ a.strategy_group }}</a></td>
+        <td>{{ a.quantity }}</td>
+        <td>
+          <form method="post" action="/trades/{{ trade.id }}/allocations/{{ a.id }}/delete" style="display:inline">
+            <button type="submit" class="remove-leg-btn">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  <p class="muted">Allocated: {{ allocated_qty }} of {{ trade.quantity }} · Remaining unallocated: {{ remaining_qty }}</p>
+
+  {% if remaining_qty > 0 %}
+  <form method="post" action="/trades/{{ trade.id }}/allocations/bulk" class="split-add-form" data-remaining="{{ remaining_qty }}">
+    <input type="hidden" name="redirect_to" value="/trades/{{ trade.id }}#allocations">
+    <div class="split-add-rows">
+      <div class="split-add-row">
+        <input type="text" name="strategy_group" placeholder="e.g. META Covered Call #2" required>
+        <input type="number" step="any" name="quantity" placeholder="qty" max="{{ remaining_qty }}" value="{{ remaining_qty }}" required>
+        <button type="button" class="split-remove-row-btn" style="display:none">×</button>
+      </div>
+    </div>
+    <div class="inline-form">
+      <button type="button" class="split-add-row-btn">+ another split</button>
+      <button type="submit">Save</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="empty">Fully allocated.</p>
+  {% endif %}
+</div>
+
+<script>
+  document.querySelectorAll('.split-add-form').forEach(form => {
+    const rowsContainer = form.querySelector('.split-add-rows');
+    const addBtn = form.querySelector('.split-add-row-btn');
+
+    const wireRemove = (row) => {
+      row.querySelector('.split-remove-row-btn').addEventListener('click', () => {
+        row.remove();
+        updateRemoveVisibility();
+      });
+    };
+
+    const updateRemoveVisibility = () => {
+      const rows = rowsContainer.querySelectorAll('.split-add-row');
+      rows.forEach(r => {
+        r.querySelector('.split-remove-row-btn').style.display = rows.length > 1 ? '' : 'none';
+      });
+    };
+
+    rowsContainer.querySelectorAll('.split-add-row').forEach(wireRemove);
+
+    addBtn.addEventListener('click', () => {
+      const newRow = rowsContainer.querySelector('.split-add-row').cloneNode(true);
+      newRow.querySelector('input[name="strategy_group"]').value = '';
+      wireRemove(newRow);
+      rowsContainer.appendChild(newRow);
+      updateRemoveVisibility();
+      newRow.querySelector('input[name="strategy_group"]').focus();
+    });
+  });
+</script>
+{% endif %}
+
+{% if gex_context %}
+<div class="section">
+  <h3>Market Regime Context</h3>
+  <table>
+    <thead><tr><th></th><th>Captured</th><th>Regime</th><th>Verdict</th><th>Spot</th><th>Flip Level</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Entry</td>
+        <td>{{ gex_context.entry.captured_at }}</td>
+        <td>{{ gex_context.entry.regime }}</td>
+        <td><span class="verdict-pill {{ gex_context.entry.verdict }}">{{ gex_context.entry.verdict }}</span></td>
+        <td>{{ gex_context.entry.spot_price|money }}</td>
+        <td>{{ gex_context.entry.flip_level|money if gex_context.entry.flip_level is not none else "—" }}</td>
+      </tr>
+      {% if gex_context.exit %}
+      <tr>
+        <td>Exit</td>
+        <td>{{ gex_context.exit.captured_at }}</td>
+        <td>{{ gex_context.exit.regime }}</td>
+        <td><span class="verdict-pill {{ gex_context.exit.verdict }}">{{ gex_context.exit.verdict }}</span></td>
+        <td>{{ gex_context.exit.spot_price|money }}</td>
+        <td>{{ gex_context.exit.flip_level|money if gex_context.exit.flip_level is not none else "—" }}</td>
+      </tr>
+      {% endif %}
+    </tbody>
+  </table>
+  <p class="muted">Nearest SPX GEX snapshot on record to this trade's entry/exit date, captured from visits to the <a href="/spx-calendar">SPX Calendar Dashboard</a>.</p>
+</div>
+{% endif %}
+
+<div class="section">
+  <div class="section-header">
+    <h3>Journal</h3>
+    {% if trade.status == 'closed' %}
+    <form method="post" action="/trades/{{ trade.id }}/reflect" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Reflecting...';">
+      <button type="submit">Regenerate AI reflection</button>
+    </form>
+    {% endif %}
+  </div>
+  <form method="post" action="/journal/new" class="stacked-form">
+    <input type="hidden" name="trade_id" value="{{ trade.id }}">
+    <label>Prompt
+      <select name="prompt_key">
+        <option value="">(freeform)</option>
+        {% for p in prompts %}
+        <option value="{{ p.key }}">{{ p.text }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Response <textarea name="response_text" rows="3" required></textarea></label>
+    <button type="submit">Add Entry</button>
+  </form>
+
+  {% if entries %}
+  <ul class="journal-list">
+    {% for e in entries %}
+    <li>
+      <div class="muted">{{ e.entry_date }} {% if e.prompt_key == 'trade_reflection' %}· AI reflection{% elif e.prompt_key %}· {{ e.prompt_key }}{% endif %}</div>
+      <div class="{{ 'ai-analysis' if e.prompt_key == 'trade_reflection' else '' }}">{{ e.response_text }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No journal entries for this trade yet.</p>
+  {% endif %}
+</div>
+
+{% endblock %}

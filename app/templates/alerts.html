@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Alerts{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>Alerts</h2>
+  <span style="display:flex; gap:0.5rem; align-items:center;">
+    <form method="post" action="/alerts/test-telegram">
+      <button type="submit">Test Telegram</button>
+    </form>
+    <form method="post" action="/alerts/gex-check">
+      <button type="submit">Run GEX Check Now</button>
+    </form>
+    <form method="post" action="/alerts/insider-scan">
+      <button type="submit">Run Insider Scan Now</button>
+    </form>
+    <form method="post" action="/alerts/news-scan">
+      <button type="submit">Run News Scan Now</button>
+    </form>
+    <form method="post" action="/alerts/congress-scan">
+      <button type="submit">Run Congress Scan Now</button>
+    </form>
+    <form method="post" action="/alerts/position-sync" onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='Syncing... (reflects on any closed trades, can take a minute)';">
+      <button type="submit">Run Position Sync Now</button>
+    </form>
+  </span>
+</div>
+
+{% if test_result == "ok" %}
+<p class="muted" style="color: var(--pos)">Test message sent — check Telegram.</p>
+{% elif test_result == "failed" %}
+<p class="muted" style="color: var(--neg)">Send failed — check TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID in .env, or see the server log for the exact error.</p>
+{% endif %}
+
+{% if not telegram_configured %}
+<p class="empty">Telegram isn't configured yet — alerts will still be logged here, but nothing gets pushed to your phone. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env (see .env.example for setup steps), then restart the app.</p>
+{% endif %}
+
+<p class="muted">
+  GEX session checks (market open/close), daily news, insider (SEC Form 4), congressional trading scans, and a position sync (every 15min during market hours) all land here automatically and push to Telegram when material.
+  New/updated/closed positions detected from your broker are applied to the trade log automatically — a closure only auto-applies when a real closing fill was found in deal history; otherwise it's flagged here for you to confirm at <a href="/sync/moomoo">/sync/moomoo</a> instead of guessing an exit price. Every closed trade also gets an AI reflection (R:R, what went well/didn't, a learning point) logged automatically to its <a href="/journal">Journal</a> entry.
+  <strong>x.com/aleabitoreddit and x.com/TraderMorin are not automated</strong> — there's no backend browser automation, so ask Claude directly ("check aleabitoreddit and TraderMorin for new calls") and it'll read both profiles under your own logged-in browser session and log anything it finds here.
+</p>
+
+{% if by_category %}
+  {% for category, items in by_category.items() %}
+  <div class="section">
+    <h3>{{ category|replace("_", " ")|capitalize }}</h3>
+    <table>
+      <thead><tr><th>When</th><th>Symbol</th><th>Severity</th><th>Title</th><th>Details</th><th>Sent</th></tr></thead>
+      <tbody>
+        {% for a in items %}
+        <tr>
+          <td class="muted">{{ a.created_at }}</td>
+          <td>{% if a.symbol %}<a href="/stock/{{ a.symbol }}">{{ a.symbol|ticker }}</a>{% else %}—{% endif %}</td>
+          <td><span class="badge {{ 'closed' if a.severity == 'urgent' else 'open' if a.severity == 'watch' else '' }}">{{ a.severity }}</span></td>
+          <td>{% if a.source_url %}<a href="{{ a.source_url }}" target="_blank" rel="noopener">{{ a.title }}</a>{% else %}{{ a.title }}{% endif %}</td>
+          <td>{{ a.body or "—" }}</td>
+          <td class="muted">{{ a.sent_at or "—" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endfor %}
+{% else %}
+<p class="empty">No alerts yet.</p>
+{% endif %}
+
+{% endblock %}

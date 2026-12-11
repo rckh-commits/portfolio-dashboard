@@ -1,0 +1,328 @@
+{% extends "base.html" %}
+{% block title %}{{ symbol }} Wheel{% endblock %}
+{% block content %}
+
+<div class="section-header">
+  <h2>{{ symbol }} Wheel Tracker</h2>
+  <div style="text-align:right;">
+    <form method="post" action="/wheel/{{ symbol }}/sync">
+      <button type="submit">Sync from Tiger</button>
+    </form>
+    <p class="muted" style="font-size:0.8rem; margin-top:0.25rem;">
+      {% if last_synced %}Last synced {{ last_synced }} UTC{% else %}Never synced{% endif %}
+    </p>
+  </div>
+</div>
+
+<p class="muted">
+  Cost basis is tracked per lot: each lot's effective cost is its raw purchase/assignment price,
+  minus every dollar of options premium this reconstruction could confidently tie to it (the put
+  that created it via assignment, a share of any call premium collected while it was held, whether
+  that call expired worthless, was bought back, or took the shares away). <strong>Min covered call
+  strike</strong> is just that effective cost &mdash; sell at or above it and, if assigned, the strike
+  alone covers what those shares really cost you, premium already backed out.
+</p>
+
+{% if sync_result %}<p class="muted" style="color: var(--pos)">{{ sync_result }}</p>{% endif %}
+{% if sync_error %}<p style="color: var(--neg)">Sync failed: {{ sync_error }}</p>{% endif %}
+
+{% if not credentials_configured %}
+<div class="section">
+  <p class="empty">
+    Tiger credentials aren't configured yet. Set <code>TIGER_ID</code>, <code>TIGER_ACCOUNT</code>,
+    and <code>TIGER_PRIVATE_KEY_PATH</code> in <code>.env</code>, then restart the server and sync.
+  </p>
+</div>
+{% elif error %}
+<div class="section">
+  <p style="color: var(--neg)">Couldn't reach Tiger: {{ error }}</p>
+</div>
+{% elif not result or not result.lots %}
+<p class="empty">No open {{ symbol }} shares found. Sync from Tiger if you haven't yet.</p>
+{% else %}
+
+{% if share_gap is not none and share_gap|abs > 0.5 %}
+<div class="section">
+  <p style="color: var(--neg)">
+    Reconstructed {{ total_shares|money(0) }} shares from fill history, but Tiger's live position
+    shows {{ live_shares|money(0) }} &mdash; a gap of {{ share_gap|money(0) }} shares. Per-lot cost
+    basis below is still a reasonable guide, but don't treat it as exact until this is accounted for
+    &mdash; see Flagged for Review.
+  </p>
+</div>
+{% endif %}
+
+{% if allocation and allocation.shortfall > 0.5 %}
+<div class="section">
+  <p style="color: var(--neg)">
+    Open covered calls cover {{ shares_covered_by_calls|money(0) }} shares, but only
+    {{ (shares_covered_by_calls - allocation.shortfall)|money(0) }} of that could be matched to an open lot
+    &mdash; {{ allocation.shortfall|money(0) }} shares short. The cheapest-first allocation below is based on
+    what could be matched; treat it as a lower bound until this is accounted for.
+  </p>
+</div>
+{% endif %}
+
+<div class="card-row">
+  <div class="stat-card" title="{% if live_shares is not none %}Tiger's live position reports {{ live_shares|money(0) }}{% endif %}">
+    <div class="stat-label">Shares Held{% if share_gap is not none and share_gap|abs > 0.5 %} <span style="color: var(--neg)">(gap: {{ share_gap|money(0) }})</span>{% endif %}</div>
+    <div class="stat-value">{{ total_shares|money(0) }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Blended Cost Basis</div>
+    <div class="stat-value">{{ blended|money if blended is not none else "—" }}</div>
+  </div>
+  <div class="stat-card" title="The highest per-lot cost among ALL open lots -- a call at or above this covers every lot, not just the oldest.">
+    <div class="stat-label">Min Strike (covers all lots)</div>
+    <div class="stat-value">{{ result.lots|map(attribute='effective_cost_per_share')|max|money }}</div>
+  </div>
+  <div class="stat-card" title="Realized options income on contracts that never resulted in shares (expired worthless or bought back), not tied to any lot's basis.">
+    <div class="stat-label">Unassigned Put Income</div>
+    <div class="stat-value">{{ result.unassigned_put_income|money }}</div>
+  </div>
+  <div class="stat-card" title="Shares behind covered calls you've already sold (open contracts in 'Still Open' below), ×100. Allocated cheapest-entry-first in the table below, not FIFO.">
+    <div class="stat-label">Shares Covered by Open Calls</div>
+    <div class="stat-value">{{ shares_covered_by_calls|money(0) }}</div>
+  </div>
+</div>
+
+<div class="section">
+  <h3>Open Lots (oldest first)</h3>
+  <p class="muted">
+    <strong>Covered by Call</strong> allocates your currently-open covered calls to the cheapest-entry-price
+    lots first, filling upward &mdash; not FIFO, and not the same ordering the Min Strike Calculator below
+    uses. Selling fewer shares than your full position? Use the calculator below to find the min strike for
+    just the lots that sale would actually touch (FIFO, oldest first, premium backed out).
+  </p>
+  <table id="openLotsTable">
+    <thead>
+      <tr>
+        <th data-sort="num">Lot<span class="sort-ind"></span></th>
+        <th data-sort="text">Opened<span class="sort-ind"></span></th>
+        <th data-sort="text">Via<span class="sort-ind"></span></th>
+        <th data-sort="num">Shares<span class="sort-ind"></span></th>
+        <th data-sort="num">Raw Cost<span class="sort-ind"></span></th>
+        <th data-sort="num">Premium Allocated<span class="sort-ind"></span></th>
+        <th data-sort="num">Effective Cost<span class="sort-ind"></span></th>
+        <th data-sort="num">Covered by Call<span class="sort-ind"></span></th>
+        <th data-sort="num">Call Strike<span class="sort-ind"></span></th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in result.lots %}
+      {% set encumbered = allocation.per_lot_encumbered.get(l.lot_id, 0) if allocation else 0 %}
+      {% set lot_calls = call_map.get(l.lot_id, []) if call_map else [] %}
+      <tr>
+        <td data-value="{{ l.lot_id }}">#{{ l.lot_id }}</td>
+        <td data-value="{{ l.open_date }}">{{ l.open_date }}</td>
+        <td data-value="{{ l.opened_via }}">{{ l.opened_via }}</td>
+        <td data-value="{{ l.shares_remaining }}">{{ l.shares_remaining|money(0) }}{% if l.shares_remaining != l.quantity %} <span class="muted">of {{ l.quantity|money(0) }}</span>{% endif %}</td>
+        <td data-value="{{ l.raw_cost_per_share }}">{{ l.raw_cost_per_share|money }}</td>
+        <td data-value="{{ l.premium_allocated }}" class="pos">{{ l.premium_allocated|money }}</td>
+        <td data-value="{{ l.effective_cost_per_share }}"><strong>{{ l.effective_cost_per_share|money }}</strong></td>
+        <td data-value="{{ encumbered }}">
+          {% if encumbered <= 0 %}<span class="muted">free</span>
+          {% elif encumbered >= l.shares_remaining - 1e-6 %}<span class="neg">all {{ encumbered|money(0) }}</span>
+          {% else %}<span class="neg">{{ encumbered|money(0) }}</span> <span class="muted">of {{ l.shares_remaining|money(0) }}</span>
+          {% endif %}
+        </td>
+        <td data-value="{{ lot_calls[0].strike if lot_calls else '' }}">
+          {% if not lot_calls %}<span class="muted">&mdash;</span>
+          {% else %}
+          {% for c in lot_calls %}
+          {% set margin = c.strike - l.raw_cost_per_share %}
+          <div>
+            <strong>{{ c.strike|money }}</strong>
+            <span class="{{ 'pos' if margin > 0 else 'neg' }}" title="strike minus this lot's raw entry price">({{ '%+.2f'|format(margin) }})</span>
+            <span class="muted" style="font-size:0.8rem;">exp {{ c.expiry }}{% if lot_calls|length > 1 %} &times;{{ c.shares|money(0) }}{% endif %}</span>
+          </div>
+          {% endfor %}
+          {% endif %}
+        </td>
+        <td class="muted" style="font-size:0.8rem; max-width:260px;">
+          {% if l.notes|length == 0 %}&mdash;
+          {% elif l.notes|length <= 2 %}{{ l.notes|join('; ') }}
+          {% else %}
+          <details>
+            <summary style="cursor:pointer;">{{ l.notes[-1] }} <span class="muted">(+{{ l.notes|length - 1 }} more)</span></summary>
+            <div style="margin-top:0.3rem;">{{ l.notes[:-1]|join('; ') }}</div>
+          </details>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="section">
+  <h3>Next Covered Call Strike (cheapest-first)</h3>
+  <p class="muted">
+    Assumes covered calls already sold are backed by your cheapest open lots first (see Covered by Call
+    above), then finds where the NEXT batch of coverage would come from and the strike needed to stay at or
+    above raw entry price &mdash; strike minus what you paid, no premium netted out. A simpler, stricter
+    number than the Min Strike Calculator below.
+  </p>
+  <div class="inline-form">
+    <label>Additional shares to sell a call against
+      <input type="number" id="nextSharesInput" value="100" step="100" min="1" style="width:100px;">
+    </label>
+    <button type="button" id="nextCalcBtn">Calculate</button>
+  </div>
+  <div id="nextCalcResult" style="margin-top:0.75rem;"></div>
+</div>
+
+<div class="section">
+  <h3>Min Strike Calculator (FIFO, premium-netted)</h3>
+  <div class="inline-form">
+    <label>Shares to sell a call against
+      <input type="number" id="sharesInput" value="{{ total_shares|int }}" step="100" min="1" style="width:100px;">
+    </label>
+    <button type="button" id="calcBtn">Calculate</button>
+  </div>
+  <div id="calcResult" style="margin-top:0.75rem;"></div>
+</div>
+
+{% if result.closed_lots %}
+<div class="section">
+  <h3>Closed Lots</h3>
+  <table id="closedLotsTable">
+    <thead>
+      <tr>
+        <th data-sort="num">Lot<span class="sort-ind"></span></th>
+        <th data-sort="text">Opened<span class="sort-ind"></span></th>
+        <th data-sort="text">Closed<span class="sort-ind"></span></th>
+        <th data-sort="num">Raw Cost<span class="sort-ind"></span></th>
+        <th data-sort="num">Premium Allocated<span class="sort-ind"></span></th>
+        <th data-sort="num">Effective Cost<span class="sort-ind"></span></th>
+        <th data-sort="num">Sold At<span class="sort-ind"></span></th>
+        <th>Notes</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in result.closed_lots %}
+      <tr>
+        <td data-value="{{ l.lot_id }}">#{{ l.lot_id }}</td>
+        <td data-value="{{ l.open_date }}">{{ l.open_date }}</td>
+        <td data-value="{{ l.close_date }}">{{ l.close_date }}</td>
+        <td data-value="{{ l.raw_cost_per_share }}">{{ l.raw_cost_per_share|money }}</td>
+        <td data-value="{{ l.premium_allocated }}" class="pos">{{ l.premium_allocated|money }}</td>
+        <td data-value="{{ l.effective_cost_per_share }}">{{ l.effective_cost_per_share|money }}</td>
+        <td data-value="{{ l.close_price if l.close_price is not none else '' }}" class="{{ 'pos' if l.close_price and l.close_price > l.effective_cost_per_share else 'neg' }}">{{ l.close_price|money if l.close_price is not none else "—" }}</td>
+        <td class="muted" style="font-size:0.8rem; max-width:260px;">
+          {% if l.notes|length == 0 %}&mdash;
+          {% elif l.notes|length <= 2 %}{{ l.notes|join('; ') }}
+          {% else %}
+          <details>
+            <summary style="cursor:pointer;">{{ l.notes[-1] }} <span class="muted">(+{{ l.notes|length - 1 }} more)</span></summary>
+            <div style="margin-top:0.3rem;">{{ l.notes[:-1]|join('; ') }}</div>
+          </details>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if result.pending_puts or result.pending_calls %}
+<div class="section">
+  <h3>Still Open (not yet resolved)</h3>
+  {% for p in result.pending_puts %}<p>Put: {{ p.symbol }} &times;{{ p.quantity|money(0) }}, expires {{ p.expiry }}</p>{% endfor %}
+  {% for c in result.pending_calls %}<p>Call: {{ c.symbol }} &times;{{ c.quantity|money(0) }}, expires {{ c.expiry }}</p>{% endfor %}
+</div>
+{% endif %}
+
+{% if result.unresolved %}
+<div class="section">
+  <h3>Flagged for Review</h3>
+  <p class="muted">This reconstruction wasn't confident about these -- worth checking against your real statement rather than trusting the numbers above blindly for these specific events.</p>
+  <ul>
+    {% for u in result.unresolved %}<li>{{ u }}</li>{% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+{% endif %}
+
+<script>
+  function makeSortable(tableId) {
+    const table = document.getElementById(tableId);
+    if (!table) return;
+    const tbody = table.tBodies[0];
+    const headers = Array.from(table.tHead.rows[0].cells);
+    let sortCol = null, sortDir = 1;
+    headers.forEach((th, idx) => {
+      const type = th.dataset.sort;
+      if (!type) return;
+      th.style.cursor = 'pointer';
+      th.addEventListener('click', () => {
+        sortDir = (sortCol === idx) ? -sortDir : 1;
+        sortCol = idx;
+        const rows = Array.from(tbody.rows);
+        rows.sort((a, b) => {
+          const av = a.cells[idx].dataset.value ?? '';
+          const bv = b.cells[idx].dataset.value ?? '';
+          const cmp = type === 'num'
+            ? (parseFloat(av) || 0) - (parseFloat(bv) || 0)
+            : av.localeCompare(bv);
+          return cmp * sortDir;
+        });
+        rows.forEach(r => tbody.appendChild(r));
+        headers.forEach(h => { const ind = h.querySelector('.sort-ind'); if (ind) ind.textContent = ''; });
+        const ind = th.querySelector('.sort-ind');
+        if (ind) ind.textContent = sortDir === 1 ? ' ▲' : ' ▼';
+      });
+    });
+  }
+  makeSortable('openLotsTable');
+  makeSortable('closedLotsTable');
+
+  document.getElementById('nextCalcBtn')?.addEventListener('click', async () => {
+    const shares = document.getElementById('nextSharesInput').value;
+    const box = document.getElementById('nextCalcResult');
+    box.innerHTML = 'Calculating...';
+    try {
+      const resp = await fetch('/wheel/{{ symbol }}/next-call-strike', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ shares }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) {
+        box.innerHTML = `<p class="empty">${data.error || 'Something went wrong.'}</p>`;
+        return;
+      }
+      const lots = data.lots_used.map(l => `#${l.lot_id} (${l.shares.toFixed(0)} sh @ ${l.raw_cost_per_share.toFixed(2)})`).join(', ');
+      box.innerHTML = `<p>Sell at or above <strong>${data.min_strike.toFixed(2)}</strong>, drawing from ${lots}.</p>`;
+    } catch (e) {
+      box.innerHTML = `<p class="empty">Something went wrong: ${e}</p>`;
+    }
+  });
+
+  document.getElementById('calcBtn')?.addEventListener('click', async () => {
+    const shares = document.getElementById('sharesInput').value;
+    const box = document.getElementById('calcResult');
+    box.innerHTML = 'Calculating...';
+    try {
+      const resp = await fetch('/wheel/{{ symbol }}/min-strike', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ shares }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || data.error) {
+        box.innerHTML = `<p class="empty">${data.error || 'Something went wrong.'}</p>`;
+        return;
+      }
+      const lots = Object.entries(data.per_lot_basis).map(([id, basis]) => `#${id} @ ${basis.toFixed(2)}`).join(', ');
+      box.innerHTML = `<p>Sell at or above <strong>${data.min_strike.toFixed(2)}</strong> to cover lots ${lots}.</p>`;
+    } catch (e) {
+      box.innerHTML = `<p class="empty">Something went wrong: ${e}</p>`;
+    }
+  });
+</script>
+
+{% endblock %}

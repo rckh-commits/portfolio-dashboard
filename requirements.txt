@@ -1,0 +1,14 @@
+fastapi
+uvicorn[standard]
+jinja2
+python-dotenv
+httpx
+python-multipart
+tigeropen
+moomoo-api
+apscheduler
+numpy
+# moomoo-api's stock-screener request builder uses a protobuf FieldDescriptor
+# attribute that protobuf 5+ removed -- pin below that or get_stock_screen()
+# fails with "'FieldDescriptor' object has no attribute 'label'".
+protobuf<5
